@@ -265,6 +265,8 @@ suppressed finding is still reported as suppressed, never silently dropped.
 | `kics` | MISCONFIG | repo, k8s | crosswalked to AVD |
 | `dockle` | IMG_HARDENING | image | CIS-DI controls |
 | `kubescape` | K8S_POSTURE | k8s | control posture |
+| `polaris` | K8S_POSTURE | k8s | Fairwinds best-practices |
+| `kube-score` | K8S_POSTURE | k8s | manifest static analysis |
 
 `quorum list-scanners` prints what is registered.
 
@@ -392,6 +394,23 @@ Ready-to-copy pipelines in [examples/ci/](examples/ci/):
 | v0.3  | Kubescape + Polaris (K8s), Dockle, XML |
 | v1.0  | OPA/Conftest policy-as-code layer, persistent alias cache, image profiles |
 | future| separate runtime module (Falco/Tetragon stream model) |
+
+### Scanner evaluation
+
+Candidate engines evaluated against Quorum's model (batch scan → normalized
+findings → consensus):
+
+| Engine | Verdict |
+|--------|---------|
+| Polaris, kube-score | ✅ **Added** (K8s posture) — enables multi-engine k8s alongside Kubescape |
+| Terrascan, tfsec | Planned (IaC MISCONFIG) — reinforce trivy/checkov/kics; tfsec is deprecated upstream (folded into Trivy) |
+| Conftest, Regula | Planned (policy-as-code) — Conftest needs your Rego policies to emit findings |
+| Docker Scout | Deferred (image VULN) — Docker plugin + login for full features |
+| Clair | Deferred (image VULN) — client/server architecture is heavy to bundle |
+| OpenSCAP | Deferred (host/image compliance) — niche but batch-capable |
+| **Syft** | **N/A** — an SBOM generator, not a finding producer (already bundled to feed grype) |
+| **OPA** | **N/A** — a policy engine, not a scanner; its scanner form is Conftest |
+| **Falco, Tetragon, Inspektor Gadget** | **Out of scope** — runtime/eBPF streaming, not batch scanning; belong to the future runtime module |
 
 ---
 

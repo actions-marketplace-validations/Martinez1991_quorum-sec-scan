@@ -1,0 +1,37 @@
+[
+  {
+    "object_name": "apps/v1/Deployment/web",
+    "type_meta": { "kind": "Deployment", "apiVersion": "apps/v1" },
+    "object_meta": { "name": "web", "namespace": "default" },
+    "checks": [
+      {
+        "check": { "id": "container-resources", "name": "Container Resources", "optional": false },
+        "grade": 1,
+        "skipped": false,
+        "comments": [
+          { "path": "web", "summary": "CPU limit is not set", "description": "…", "severity": "critical" }
+        ]
+      },
+      {
+        "check": { "id": "pod-probes", "name": "Pod Probes", "optional": false },
+        "grade": 5,
+        "skipped": false,
+        "comments": [
+          { "path": "web", "summary": "Container is missing a livenessProbe", "description": "…", "severity": "warning" }
+        ]
+      },
+      {
+        "check": { "id": "stable-version", "name": "Stable version", "optional": false },
+        "grade": 10,
+        "skipped": false,
+        "comments": [ { "path": "", "summary": "", "description": "", "severity": "ok" } ]
+      },
+      {
+        "check": { "id": "container-image-tag", "name": "Image Tag", "optional": true },
+        "grade": 10,
+        "skipped": true,
+        "comments": []
+      }
+    ]
+  }
+]

@@ -1,0 +1,51 @@
+{
+  "PolarisOutputVersion": "1.0",
+  "Results": [
+    {
+      "Name": "web",
+      "Namespace": "default",
+      "Kind": "Deployment",
+      "Results": {
+        "hostIPCSet": {
+          "id": "hostIPCSet",
+          "message": "Host IPC is not configured",
+          "success": false,
+          "severity": "danger",
+          "category": "Security"
+        }
+      },
+      "PodResult": {
+        "Results": {
+          "hostNetworkSet": {
+            "id": "hostNetworkSet",
+            "message": "Host network is not configured",
+            "success": false,
+            "severity": "warning",
+            "category": "Security"
+          }
+        },
+        "ContainerResults": [
+          {
+            "Name": "web",
+            "Results": {
+              "livenessProbeMissing": {
+                "id": "livenessProbeMissing",
+                "message": "Liveness probe should be configured",
+                "success": false,
+                "severity": "warning",
+                "category": "Reliability"
+              },
+              "runAsRootAllowed": {
+                "id": "runAsRootAllowed",
+                "message": "Should not be allowed to run as root",
+                "success": true,
+                "severity": "danger",
+                "category": "Security"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
