@@ -1,0 +1,44 @@
+# crosswalk/gcp.yaml — canonical controls for GCP (AVD-GCP hub). Mappings DERIVED
+# FROM REAL OUTPUT (trivy/checkov/kics/terrascan/regula) on a demo
+# google_storage_bucket + google_compute_firewall.
+schemaVersion: 1
+controls:
+  - canonicalControl: AVD-GCP-0002        # Storage bucket uniform (bucket-level) access
+    category: public-access
+    title: "Bucket GCS sem acesso uniforme (bucket-level)"
+    ids:
+      trivy:     [AVD-GCP-0002]
+      checkov:   [CKV_GCP_29]
+      kics:      ["bb0db090-5509-4853-a827-75ced0b3caa0"]   # Bucket Level Access Disabled
+      terrascan: [AC_GCP_0234]                              # uniformBucketEnabled
+      regula:    [FG_R00421]
+
+  - canonicalControl: AVD-GCP-0078        # Storage bucket versioning
+    category: data-protection
+    title: "Bucket GCS sem versionamento"
+    ids:
+      trivy:   [AVD-GCP-0078]
+      checkov: [CKV_GCP_78]
+      kics:    ["e7e961ac-d17e-4413-84bc-8a1fbe242944"]     # Bucket Versioning Disabled
+
+  - canonicalControl: AVD-GCP-0077        # Storage bucket access logging
+    category: logging
+    title: "Bucket GCS sem logging de acesso"
+    ids:
+      trivy:   [AVD-GCP-0077]
+      checkov: [CKV_GCP_62]
+      kics:    ["d6cabc3a-d57e-48c2-b341-bf3dd4f4a120"]     # Bucket Logging Not Enabled
+
+  - canonicalControl: AVD-GCP-0070        # Firewall — RDP access not restricted
+    category: network
+    title: "Firewall GCP permite RDP irrestrito"
+    ids:
+      trivy: [AVD-GCP-0070]
+      kics:  ["678fd659-96f2-454a-a2a0-c2571f83a4a3"]       # RDP Access Is Not Restricted
+
+  - canonicalControl: AVD-GCP-0071        # Firewall — SSH access not restricted
+    category: network
+    title: "Firewall GCP permite SSH irrestrito"
+    ids:
+      trivy: [AVD-GCP-0071]
+      kics:  ["c4dcdcdf-10dd-4bf4-b4a0-8f6239e6aaa0"]       # SSH Access Is Not Restricted

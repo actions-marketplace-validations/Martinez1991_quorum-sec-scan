@@ -1,0 +1,23 @@
+# crosswalk/azure.yaml — canonical controls for Azure (AVD-AZU hub). Mappings
+# DERIVED FROM REAL OUTPUT (trivy/checkov/kics/terrascan/regula) on a demo
+# azurerm_storage_account, paired only where engines flag the same concept.
+schemaVersion: 1
+controls:
+  - canonicalControl: AVD-AZU-0059        # Storage account secure transfer (HTTPS only)
+    category: encryption
+    cwe: CWE-319
+    title: "Storage account sem transferência segura (HTTPS)"
+    ids:
+      trivy:     [AVD-AZU-0059]
+      checkov:   [CKV_AZURE_3]
+      kics:      ["12944ec4-1fa0-47be-8b17-42a034f937c2"]   # Storage Account Not Forcing HTTPS
+      terrascan: [AC_AZURE_0373]                            # storageAccountEnableHttps
+      regula:    [FG_R00152]
+
+  - canonicalControl: AVD-AZU-0011        # Storage account minimum TLS version
+    category: encryption
+    title: "Storage account com versão mínima de TLS obsoleta"
+    ids:
+      trivy:   [AVD-AZU-0011]
+      checkov: [CKV_AZURE_44]
+      kics:    ["8263f146-5e03-43e0-9cfe-db960d56d1e7"]     # Storage Account Not Using Latest TLS

@@ -356,11 +356,14 @@ canonical control. Mappings live in YAML under `--crosswalk` (default
 
 Add files for more clouds/controls; everything under the directory is merged.
 A rule with no mapping is **not guessed** — its finding stays isolated and is
-flagged `unmapped`.
+flagged `unmapped`. Shipped hubs: **AVD** for IaC (`crosswalk/{aws,azure,gcp}.yaml`,
+covering common S3/IAM/RDS, Azure Storage and GCP bucket/firewall controls across
+trivy/checkov/kics/terrascan/regula) and **Kubescape C-ids** for K8s posture
+(`crosswalk/k8s.yaml`, kubescape↔polaris↔kube-score). tfsec self-maps (native AVD).
 
-> The AVD/CKV numbers and KICS UUIDs shipped in `crosswalk/aws.yaml` are
-> illustrative of the format — verify them against the official catalogs before
-> production use.
+> Every mapping shipped here was **derived from real scanner output** on demo
+> Terraform/k8s (`false split > false merge`) — but verify against the official
+> catalogs before production use, and expand with your own overlaps.
 
 ---
 
