@@ -11,6 +11,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// SchemaVersion is the current crosswalk file schema. Files may be written
+// either as a bare list of controls (legacy, still supported) or as a versioned
+// document (`schemaVersion` + `controls`), which lets the format evolve.
+const SchemaVersion = 1
+
+// document is the versioned crosswalk file form: `schemaVersion` + `controls`.
+type document struct {
+	SchemaVersion int       `yaml:"schemaVersion"`
+	Controls      []Control `yaml:"controls"`
+}
+
 // Control is one canonical control grouping equivalent rule ids across scanners.
 type Control struct {
 	CanonicalControl string              `yaml:"canonicalControl"`
@@ -64,6 +75,14 @@ func Load(dir string) (*Crosswalk, error) {
 		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
 			return nil, err
+		}
+		// Accept both forms: a versioned document (mapping with `controls`) or a
+		// bare list of controls (legacy). A mapping fails to unmarshal into a
+		// slice and vice versa, so try the versioned form first, then the list.
+		var doc document
+		if yaml.Unmarshal(b, &doc) == nil && (doc.SchemaVersion != 0 || doc.Controls != nil) {
+			cw.add(doc.Controls)
+			continue
 		}
 		var controls []Control
 		if err := yaml.Unmarshal(b, &controls); err != nil {

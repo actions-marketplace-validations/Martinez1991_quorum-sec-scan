@@ -53,6 +53,34 @@ func TestLoadAndResolve(t *testing.T) {
 	}
 }
 
+const versionedYAML = `
+schemaVersion: 1
+controls:
+  - canonicalControl: AVD-AWS-0090
+    category: encryption
+    ids:
+      kics: ["uuid-abc"]
+      trivy: [AVD-AWS-0090]
+`
+
+func TestLoadVersionedDocument(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "v.yaml"), []byte(versionedYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cw, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cw.Len() != 2 {
+		t.Fatalf("Len = %d, want 2", cw.Len())
+	}
+	r, ok := cw.Resolve("kics", "uuid-abc")
+	if !ok || r.Control != "AVD-AWS-0090" || r.Category != "encryption" {
+		t.Errorf("versioned resolve = %+v ok=%v", r, ok)
+	}
+}
+
 func TestLoadMissingDirIsEmptyNotError(t *testing.T) {
 	cw, err := Load(filepath.Join(t.TempDir(), "nope"))
 	if err != nil {
