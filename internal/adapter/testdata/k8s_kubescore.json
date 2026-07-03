@@ -8,23 +8,19 @@
         "check": { "id": "container-resources", "name": "Container Resources", "optional": false },
         "grade": 1,
         "skipped": false,
-        "comments": [
-          { "path": "web", "summary": "CPU limit is not set", "description": "…", "severity": "critical" }
-        ]
+        "comments": [ { "path": "web", "summary": "CPU limit is not set", "description": "…" } ]
       },
       {
-        "check": { "id": "pod-probes", "name": "Pod Probes", "optional": false },
-        "grade": 5,
+        "check": { "id": "container-security-context-privileged", "name": "Container Security Context Privileged", "optional": false },
+        "grade": 1,
         "skipped": false,
-        "comments": [
-          { "path": "web", "summary": "Container is missing a livenessProbe", "description": "…", "severity": "warning" }
-        ]
+        "comments": [ { "path": "web", "summary": "The container is privileged", "description": "…" } ]
       },
       {
         "check": { "id": "stable-version", "name": "Stable version", "optional": false },
         "grade": 10,
         "skipped": false,
-        "comments": [ { "path": "", "summary": "", "description": "", "severity": "ok" } ]
+        "comments": null
       },
       {
         "check": { "id": "container-image-tag", "name": "Image Tag", "optional": true },

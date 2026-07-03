@@ -17,6 +17,7 @@
     checkov:   [CKV_AWS_20]
     kics:      ["38c5ee0d-7f22-4260-ab72-5073048df100"]   # S3 Bucket ACL Allows Read Or Write to All Users
     terrascan: [AC_AWS_0210]                              # allUsersReadAccess (verified on aws_s3_bucket ACL)
+    regula:    [FG_R00277]                                # S3 buckets should not be publicly readable
 
 - canonicalControl: AVD-AWS-0094        # S3 bucket should define a public access block
   category: public-access
@@ -24,6 +25,7 @@
   ids:
     trivy:   [AVD-AWS-0094]
     checkov: [CKV2_AWS_6]
+    regula:  [FG_R00229]   # S3 buckets should have all block public access enabled
 
 - canonicalControl: AVD-AWS-0090        # S3 versioning
   category: data-protection
@@ -33,6 +35,7 @@
     checkov:   [CKV_AWS_21]
     kics:      ["568a4d22-3517-44a6-a7ad-6a7eed88722c"]   # S3 Bucket Without Versioning
     terrascan: [AC_AWS_0214]                              # s3Versioning (verified on aws_s3_bucket)
+    regula:    [FG_R00101]                                # S3 bucket versioning should be enabled
 
 - canonicalControl: AVD-AWS-0089        # S3 access logging
   category: logging
@@ -41,6 +44,7 @@
     trivy:   [AVD-AWS-0089]
     checkov: [CKV_AWS_18]
     kics:    ["f861041c-8c9f-4156-acfc-5e6e524f5884"]   # S3 Bucket Logging Disabled
+    regula:  [FG_R00274]                                # S3 bucket access logging should be enabled
 
 - canonicalControl: AVD-AWS-0088        # S3 server-side encryption (at rest)
   category: encryption
@@ -49,6 +53,7 @@
   ids:
     trivy:   [AVD-AWS-0088]
     checkov: [CKV_AWS_19]
+    regula:  [FG_R00099]   # S3 bucket server-side encryption should be enabled
 
 - canonicalControl: AVD-AWS-0132        # S3 encryption with customer-managed KMS key
   category: encryption
@@ -84,3 +89,19 @@
   ids:
     trivy:   [AVD-AWS-0167]
     checkov: [CKV_AWS_273]
+
+- canonicalControl: AVD-AWS-0026        # EBS volume encryption at rest
+  category: encryption
+  cwe: CWE-311
+  title: "Volume EBS sem criptografia em repouso"
+  ids:
+    trivy:  [AVD-AWS-0026]
+    regula: [FG_R00016]   # EBS volume encryption should be enabled (verified on aws_ebs_volume)
+
+- canonicalControl: AVD-AWS-0107        # Security group allows unrestricted ingress
+  category: network
+  cwe: CWE-284
+  title: "Security group permite ingresso irrestrito (0.0.0.0/0)"
+  ids:
+    trivy:     [AVD-AWS-0107]
+    terrascan: [AC_AWS_0231]   # unrestrictedIngressAccess (verified on aws_security_group)

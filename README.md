@@ -267,7 +267,7 @@ suppressed finding is still reported as suppressed, never silently dropped.
 | `tfsec` | MISCONFIG | repo, k8s | emits AVD ids → correlates with Trivy; deprecated upstream |
 | `regula` | MISCONFIG | repo, k8s | OPA-based (Fugue) IaC rules |
 | `conftest` | MISCONFIG | repo, k8s | policy-as-code — runs **your** Rego from `./policy` |
-| `dockle` | IMG_HARDENING | image | CIS-DI controls |
+| `dockle` | IMG_HARDENING | image | CIS-DI controls (single-engine — no peer for consensus yet) |
 | `kubescape` | K8S_POSTURE | k8s | control posture |
 | `polaris` | K8S_POSTURE | k8s | Fairwinds best-practices |
 | `kube-score` | K8S_POSTURE | k8s | manifest static analysis |
