@@ -104,6 +104,8 @@ func TestShippedCrosswalkResolves(t *testing.T) {
 		{"terrascan", "AC_GCP_0003", "AVD-GCP-0015"},                      // Cloud SQL SSL
 		{"polaris", "hostNetworkSet", "C-0041"},                           // k8s host network
 		{"polaris", "hostIPCSet", "C-0038"},                               // k8s host PID/IPC
+		{"polaris", "sensitiveContainerEnvVar", "C-0012"},                 // k8s hardcoded secret in env
+		{"kubescape", "C-0012", "C-0012"},                                 // k8s secrets (self)
 	}
 	for _, c := range cases {
 		r, ok := cw.Resolve(c.scanner, c.rule)
