@@ -79,6 +79,39 @@ inputs:
     description: Directory mounted into the scanner as /work.
     required: false
     default: ${{ github.workspace }}
+  docker-socket:
+    description: >-
+      Mount the host Docker socket (/var/run/docker.sock) so `--type image` can
+      scan images from the runner's Docker daemon (e.g. a just-built image).
+    required: false
+    default: "false"
+  trivy-args:
+    description: Extra CLI args appended to trivy (QUORUM_TRIVY_ARGS).
+    required: false
+    default: ""
+  grype-args:
+    description: Extra CLI args appended to grype (QUORUM_GRYPE_ARGS).
+    required: false
+    default: ""
+  checkov-args:
+    description: >-
+      Extra CLI args appended to checkov (QUORUM_CHECKOV_ARGS) — e.g.
+      "--bc-api-key <key> --repo-id org/repo --framework terraform,secrets" to
+      unlock Prisma Cloud/Bridgecrew policies through the bundled OSS Checkov.
+    required: false
+    default: ""
+  kics-args:
+    description: Extra CLI args appended to kics (QUORUM_KICS_ARGS).
+    required: false
+    default: ""
+  dockle-args:
+    description: Extra CLI args appended to dockle (QUORUM_DOCKLE_ARGS).
+    required: false
+    default: ""
+  kubescape-args:
+    description: Extra CLI args appended to kubescape (QUORUM_KUBESCAPE_ARGS).
+    required: false
+    default: ""
 
 outputs:
   output-file:
@@ -130,6 +163,13 @@ runs:
         TIMEOUT: ${{ inputs.timeout }}
         OFFLINE: ${{ inputs.offline }}
         QUIET: ${{ inputs.quiet }}
+        DOCKER_SOCKET: ${{ inputs.docker-socket }}
+        TRIVY_ARGS: ${{ inputs.trivy-args }}
+        GRYPE_ARGS: ${{ inputs.grype-args }}
+        CHECKOV_ARGS: ${{ inputs.checkov-args }}
+        KICS_ARGS: ${{ inputs.kics-args }}
+        DOCKLE_ARGS: ${{ inputs.dockle-args }}
+        KUBESCAPE_ARGS: ${{ inputs.kubescape-args }}
       run: |
         set -euo pipefail
         args=(scan "$TARGET")
@@ -145,9 +185,23 @@ runs:
         [ "$OFFLINE" = "true" ] && args+=(--offline)
         [ "$QUIET" = "true" ]   && args+=(--quiet)
 
-        echo "+ docker run --rm -v ${WORKDIR}:/work -w /work ${IMAGE} ${args[*]}"
+        # Mounts: workspace, plus the Docker socket when scanning local images.
+        mounts=(-v "${WORKDIR}:/work")
+        [ "$DOCKER_SOCKET" = "true" ] && mounts+=(-v /var/run/docker.sock:/var/run/docker.sock)
+
+        # Per-scanner arg passthrough via QUORUM_<SCANNER>_ARGS. Not echoed —
+        # these may carry secrets (e.g. an API key).
+        envs=()
+        [ -n "$TRIVY_ARGS" ]     && envs+=(-e "QUORUM_TRIVY_ARGS=${TRIVY_ARGS}")
+        [ -n "$GRYPE_ARGS" ]     && envs+=(-e "QUORUM_GRYPE_ARGS=${GRYPE_ARGS}")
+        [ -n "$CHECKOV_ARGS" ]   && envs+=(-e "QUORUM_CHECKOV_ARGS=${CHECKOV_ARGS}")
+        [ -n "$KICS_ARGS" ]      && envs+=(-e "QUORUM_KICS_ARGS=${KICS_ARGS}")
+        [ -n "$DOCKLE_ARGS" ]    && envs+=(-e "QUORUM_DOCKLE_ARGS=${DOCKLE_ARGS}")
+        [ -n "$KUBESCAPE_ARGS" ] && envs+=(-e "QUORUM_KUBESCAPE_ARGS=${KUBESCAPE_ARGS}")
+
+        echo "+ docker run --rm ${mounts[*]} -w /work ${IMAGE} ${args[*]}"
         set +e
-        docker run --rm -v "${WORKDIR}:/work" -w /work "${IMAGE}" "${args[@]}"
+        docker run --rm "${mounts[@]}" ${envs[@]+"${envs[@]}"} -w /work "${IMAGE}" "${args[@]}"
         code=$?
         set -e
 
