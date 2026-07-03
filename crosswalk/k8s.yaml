@@ -111,3 +111,19 @@ controls:
     ids:
       kubescape: [C-0046]
       polaris:   [insecureCapabilities]
+
+  # Secrets / credentials
+  - canonicalControl: C-0012
+    category: secrets
+    title: "Application credentials in configuration (hardcoded env secrets)"
+    ids:
+      kubescape: [C-0012]
+      polaris:   [sensitiveContainerEnvVar]
+
+# NOTE on RBAC: Polaris flags RBAC objects in manifest mode
+# (clusterrolebindingClusterAdmin, clusterrolePodExecAttach, …), but Kubescape's
+# RBAC controls (C-0035/C-0185/C-0272/…) did not fire on the same static
+# manifests (they typically need live-cluster context), and kube-score does not
+# scan RBAC. With no verified cross-engine overlap, RBAC controls are left
+# unmapped (single-engine) rather than force a false merge — revisit if a second
+# engine flags the same RBAC object.
