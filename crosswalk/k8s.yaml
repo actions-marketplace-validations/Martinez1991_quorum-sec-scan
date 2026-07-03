@@ -1,0 +1,88 @@
+# crosswalk/k8s.yaml — canonical controls for Kubernetes posture, so equivalent
+# checks from different engines correlate. Hub: Kubescape control ids (stable,
+# documented C-#### ids), analogous to AVD for IaC misconfig.
+#
+# Mappings were DERIVED FROM REAL OUTPUT: kubescape + polaris run (via the
+# quorum:full image) against examples/k8s/deployment.yaml, then paired only where
+# both engines flag the same concept on the same resource (false split > false
+# merge). kube-score groups checks differently and did not fire on that manifest,
+# so it is not yet mapped — add its ids once verified on a manifest that triggers
+# them.
+schemaVersion: 1
+controls:
+  - canonicalControl: C-0016
+    category: privilege-escalation
+    title: "Allow privilege escalation"
+    ids:
+      kubescape: [C-0016]
+      polaris:   [privilegeEscalationAllowed]
+
+  - canonicalControl: C-0057
+    category: privilege
+    title: "Privileged container"
+    ids:
+      kubescape: [C-0057]
+      polaris:   [runAsPrivileged]
+
+  - canonicalControl: C-0013
+    category: privilege
+    title: "Non-root containers"
+    ids:
+      kubescape: [C-0013]
+      polaris:   [runAsRootAllowed]
+
+  - canonicalControl: C-0270
+    category: resource-management
+    title: "CPU limits should be set"
+    ids:
+      kubescape: [C-0270]
+      polaris:   [cpuLimitsMissing]
+
+  - canonicalControl: C-0271
+    category: resource-management
+    title: "Memory limits should be set"
+    ids:
+      kubescape: [C-0271]
+      polaris:   [memoryLimitsMissing]
+
+  - canonicalControl: C-0056
+    category: reliability
+    title: "Configured liveness probe"
+    ids:
+      kubescape: [C-0056]
+      polaris:   [livenessProbeMissing]
+
+  - canonicalControl: C-0018
+    category: reliability
+    title: "Configured readiness probe"
+    ids:
+      kubescape: [C-0018]
+      polaris:   [readinessProbeMissing]
+
+  - canonicalControl: C-0017
+    category: hardening
+    title: "Immutable (read-only) container filesystem"
+    ids:
+      kubescape: [C-0017]
+      polaris:   [notReadOnlyRootFilesystem]
+
+  - canonicalControl: C-0055
+    category: hardening
+    title: "Linux hardening (AppArmor/Seccomp/SELinux/capabilities)"
+    ids:
+      kubescape: [C-0055]
+      polaris:   [linuxHardening]
+
+  - canonicalControl: C-0034
+    category: rbac
+    title: "Automatic mapping of the service account token"
+    ids:
+      kubescape: [C-0034]
+      polaris:   [automountServiceAccountToken]
+
+  - canonicalControl: C-0260
+    category: network
+    title: "Missing network policy"
+    ids:
+      kubescape: [C-0260]
+      polaris:   [missingNetworkPolicy]

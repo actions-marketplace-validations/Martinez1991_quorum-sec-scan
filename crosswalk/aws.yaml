@@ -13,9 +13,10 @@
   cwe: CWE-732
   title: "S3 bucket com ACL de acesso público"
   ids:
-    trivy:   [AVD-AWS-0092]
-    checkov: [CKV_AWS_20]
-    kics:    ["38c5ee0d-7f22-4260-ab72-5073048df100"]   # S3 Bucket ACL Allows Read Or Write to All Users
+    trivy:     [AVD-AWS-0092]
+    checkov:   [CKV_AWS_20]
+    kics:      ["38c5ee0d-7f22-4260-ab72-5073048df100"]   # S3 Bucket ACL Allows Read Or Write to All Users
+    terrascan: [AC_AWS_0210]                              # allUsersReadAccess (verified on aws_s3_bucket ACL)
 
 - canonicalControl: AVD-AWS-0094        # S3 bucket should define a public access block
   category: public-access
@@ -28,9 +29,10 @@
   category: data-protection
   title: "S3 bucket sem versionamento"
   ids:
-    trivy:   [AVD-AWS-0090]
-    checkov: [CKV_AWS_21]
-    kics:    ["568a4d22-3517-44a6-a7ad-6a7eed88722c"]   # S3 Bucket Without Versioning
+    trivy:     [AVD-AWS-0090]
+    checkov:   [CKV_AWS_21]
+    kics:      ["568a4d22-3517-44a6-a7ad-6a7eed88722c"]   # S3 Bucket Without Versioning
+    terrascan: [AC_AWS_0214]                              # s3Versioning (verified on aws_s3_bucket)
 
 - canonicalControl: AVD-AWS-0089        # S3 access logging
   category: logging
