@@ -81,10 +81,12 @@ inputs:
     default: ${{ github.workspace }}
   docker-socket:
     description: >-
-      Mount the host Docker socket (/var/run/docker.sock) so `--type image` can
-      scan images from the runner's Docker daemon (e.g. a just-built image).
+      Mount the host Docker socket (/var/run/docker.sock) so scanners can read
+      images from the runner's Docker daemon (e.g. a just-built image). It is
+      auto-mounted for `type: image` — set "true" to force it for other types,
+      or "off" to opt out even for image scans.
     required: false
-    default: "false"
+    default: ""
   trivy-args:
     description: Extra CLI args appended to trivy (QUORUM_TRIVY_ARGS).
     required: false
@@ -185,9 +187,20 @@ runs:
         [ "$OFFLINE" = "true" ] && args+=(--offline)
         [ "$QUIET" = "true" ]   && args+=(--quiet)
 
-        # Mounts: workspace, plus the Docker socket when scanning local images.
+        # Mounts: workspace, plus the Docker socket. An image scan of a locally
+        # built image is invisible from inside the container without the host
+        # daemon, so auto-mount the socket for `type: image` (a registry image
+        # scan simply ignores it). This prevents the dangerous silent "0 findings"
+        # when scanning a just-built image. Opt out with docker-socket: "off".
         mounts=(-v "${WORKDIR}:/work")
-        [ "$DOCKER_SOCKET" = "true" ] && mounts+=(-v /var/run/docker.sock:/var/run/docker.sock)
+        if [ "$DOCKER_SOCKET" = "true" ] || { [ "$TYPE" = "image" ] && [ "$DOCKER_SOCKET" != "off" ]; }; then
+          if [ -S /var/run/docker.sock ]; then
+            mounts+=(-v /var/run/docker.sock:/var/run/docker.sock)
+            echo "note: mounting host Docker socket so scanners can see local images" >&2
+          else
+            echo "warning: --type image needs the host Docker daemon, but /var/run/docker.sock is absent; a locally built image will not be found" >&2
+          fi
+        fi
 
         # Per-scanner arg passthrough via QUORUM_<SCANNER>_ARGS. Not echoed —
         # these may carry secrets (e.g. an API key).

@@ -109,6 +109,15 @@ not exist). Alternatives that need no socket:
   path works only with tools that accept it directly; the socket mount above is
   the supported path for local images.
 
+> In the [GitHub Action](action.yml) the socket is **auto-mounted for `type: image`**,
+> so scanning a just-built image works without extra config (opt out with
+> `docker-socket: "off"`):
+>
+> ```yaml
+> - uses: Martinez1991/quorum-sec-scan@v0
+>   with: { target: "my-app:${{ github.sha }}", type: image, fail-on: high }
+> ```
+
 Published tags (built and pushed to GHCR by the [release workflow](.github/workflows/release.yml) on every `v*` tag):
 
 | Tag | Image | Platforms |
