@@ -65,8 +65,14 @@ RUN curl -sSfL https://raw.githubusercontent.com/anchore/grype/main/install.sh \
 # offline and never hits "failed to load vulnerability db: database does not
 # exist". The DB is frozen as of build time — rebuild to refresh it, or set
 # GRYPE_DB_AUTO_UPDATE=true at runtime (needs network) to update on the fly.
+#
+# GRYPE_DB_VALIDATE_AGE=false is REQUIRED here: grype otherwise refuses a DB
+# older than 5 days (db.max-allowed-built-age) and hard-fails EVERY scan once the
+# image is a few days old. We accept a baked (possibly stale) DB by design and
+# document the rebuild cadence; freshness is a supply-chain choice, not a crash.
 ENV GRYPE_DB_CACHE_DIR=/opt/grype/db \
-    GRYPE_DB_AUTO_UPDATE=false
+    GRYPE_DB_AUTO_UPDATE=false \
+    GRYPE_DB_VALIDATE_AGE=false
 RUN grype db update && grype db status
 
 # Dockle from GitHub release (verify checksum).

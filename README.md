@@ -84,6 +84,31 @@ docker run --rm -v "$PWD:/work" ghcr.io/martinez1991/quorum-sec-scan:slim scan .
 > When run from the image, the bundled crosswalk at `/opt/quorum/crosswalk` is
 > auto-detected, so `--crosswalk` is optional (pass it to use your own mappings).
 
+#### Scanning a container image
+
+When Quorum runs **inside** the `:full` container, the scanners look for the
+image via the container's own runtime — they cannot see images in your **host**
+Docker daemon unless you share its socket. To scan a locally built image, mount
+the Docker socket:
+
+```bash
+docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  ghcr.io/martinez1991/quorum-sec-scan:full \
+  scan my-app:1.2.3 --type image --fail-on high
+```
+
+Without the socket, trivy/grype/dockle fail with *"unable to find the specified
+image"* and fall back to pulling `docker.io/library/my-app` (which usually does
+not exist). Alternatives that need no socket:
+
+- **Scan an image pulled from a registry** (the scanners pull it themselves):
+  `scan ghcr.io/org/app:tag --type image`.
+- **Scan an image tarball**: `docker save my-app:1.2.3 -o img.tar`, mount it, and
+  point trivy at it — note the current adapters pass the ref verbatim, so a tar
+  path works only with tools that accept it directly; the socket mount above is
+  the supported path for local images.
+
 Published tags (built and pushed to GHCR by the [release workflow](.github/workflows/release.yml) on every `v*` tag):
 
 | Tag | Image | Platforms |
@@ -219,9 +244,14 @@ suppressed finding is still reported as suppressed, never silently dropped.
 
 `quorum list-scanners` prints what is registered.
 
----
-
-## Output formats
+> **Open-source engines only.** Quorum bundles the **OSS** builds of these tools
+> (e.g. Checkov, not Prisma Cloud/Bridgecrew). A commercial console like Prisma
+> runs the *enterprise* Checkov — proprietary policy packs plus SCA/secret/license
+> checks unlocked by an API key — so it will legitimately surface **more** findings
+> than the OSS engine Quorum runs. Quorum's value is *consensus across the OSS
+> tools you can run anywhere*, not parity with a licensed platform. To widen OSS
+> coverage: keep the image current (newer Checkov ships more policies) and add a
+> custom [crosswalk](#customizing-the-crosswalk) so more rules correlate.
 
 - **SARIF** (primary) — uses `partialFingerprints` (`quorum/v1` = `sha256(correlationKey)`)
   so GitHub code scanning / DefectDojo dedupe the same finding across runs for
