@@ -9,10 +9,24 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 
 	"github.com/quorum-sec/quorum/internal/model"
 )
+
+// secretTokenRe matches long, secret-looking tokens (keys, base64/hex blobs).
+// Short words fall through so the surrounding context stays readable.
+var secretTokenRe = regexp.MustCompile(`[A-Za-z0-9+/=_-]{12,}`)
+
+// redactSecretText masks secret-looking tokens in a snippet so a secret finding
+// can carry locating context (the matched line) without leaking the value
+// itself. Only the first 4 characters of each long token survive.
+func redactSecretText(s string) string {
+	return secretTokenRe.ReplaceAllStringFunc(s, func(tok string) string {
+		return tok[:4] + "…REDACTED…"
+	})
+}
 
 // TargetType enumerates what kind of artifact is being scanned.
 type TargetType string

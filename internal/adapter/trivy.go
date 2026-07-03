@@ -121,6 +121,7 @@ type trivySecret struct {
 	Category  string `json:"Category"`
 	Severity  string `json:"Severity"`
 	Title     string `json:"Title"`
+	Match     string `json:"Match"` // sensitive: stored only after redaction
 	StartLine int    `json:"StartLine"`
 	EndLine   int    `json:"EndLine"`
 }
@@ -176,6 +177,12 @@ func (t trivy) parse(data []byte, ver string) ([]model.Finding, error) {
 			})
 		}
 		for _, s := range r.Secrets {
+			// Never store the raw secret: keep only a redacted snippet of the
+			// match for locating context.
+			desc := ""
+			if s.Match != "" {
+				desc = "matched (redacted): " + redactSecretText(s.Match)
+			}
 			out = append(out, model.Finding{
 				Type:           model.TypeSecret,
 				Scanner:        "trivy",
@@ -183,6 +190,7 @@ func (t trivy) parse(data []byte, ver string) ([]model.Finding, error) {
 				RuleID:         s.RuleID,
 				Severity:       severity.FromLabel(s.Severity),
 				Title:          firstNonEmpty(s.Title, s.Category, s.RuleID),
+				Description:    desc,
 				Location:       model.Location{File: r.Target, StartLine: s.StartLine, EndLine: s.EndLine},
 			})
 		}
