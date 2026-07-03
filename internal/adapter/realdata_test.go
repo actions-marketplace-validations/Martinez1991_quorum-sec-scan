@@ -149,6 +149,71 @@ func TestRealSCAConsensus(t *testing.T) {
 	}
 }
 
+// TestK8sCrosswalkConsensus: Kubescape (workload-level) and Polaris
+// (container-level) findings for the same concept on the same workload must
+// merge via the k8s crosswalk + object-level key → detectionCount 2.
+func TestK8sCrosswalkConsensus(t *testing.T) {
+	res := model.Resource{Kind: "Deployment", Name: "quorum-demo", Namespace: "default"}
+	ks := model.Finding{
+		Type: model.TypeK8sPosture, Scanner: "kubescape", RuleID: "C-0016",
+		Severity: model.SevHigh, Title: "Allow privilege escalation", Resource: res,
+	}
+	pol := res
+	pol.Address = "app" // Polaris reports at the container level
+	polaris := model.Finding{
+		Type: model.TypeK8sPosture, Scanner: "polaris", RuleID: "privilegeEscalationAllowed",
+		Severity: model.SevMedium, Title: "Privilege escalation should not be allowed", Resource: pol,
+	}
+	merged := consensus.Merge(offlineCorrelator(t).Enrich(context.Background(), []model.Finding{ks, polaris}))
+
+	var m *model.MergedFinding
+	for i := range merged {
+		if len(merged[i].Members) > 0 && merged[i].Members[0].CanonicalControl == "C-0016" {
+			m = &merged[i]
+			break
+		}
+	}
+	if m == nil {
+		t.Fatal("C-0016 not in merged output")
+	}
+	if m.DetectionCount != 2 {
+		t.Errorf("detectionCount = %d (%v), want 2 (kubescape+polaris)", m.DetectionCount, m.DetectedBy)
+	}
+}
+
+// TestTerrascanCrosswalkConsensus: terrascan's AC_AWS_0210 (public ACL) must
+// crosswalk to AVD-AWS-0092 and merge with Trivy's native AVD finding on the
+// same S3 bucket → detectionCount 2. Locks the terrascan→AVD mapping.
+func TestTerrascanCrosswalkConsensus(t *testing.T) {
+	terr := model.Finding{
+		Type: model.TypeMisconfig, Scanner: "terrascan", RuleID: "AC_AWS_0210",
+		Severity: model.SevHigh, Title: "allUsersReadAccess",
+		Resource: model.Resource{Kind: "aws_s3_bucket", Address: "aws_s3_bucket.data"},
+		Location: model.Location{File: "main.tf"},
+	}
+	tri := model.Finding{
+		Type: model.TypeMisconfig, Scanner: "trivy", RuleID: "AVD-AWS-0092",
+		CanonicalControl: "AVD-AWS-0092", Severity: model.SevHigh, Title: "public ACL",
+		Resource: model.Resource{Kind: "aws_s3_bucket", Address: "aws_s3_bucket.data"},
+		Location: model.Location{File: "main.tf"},
+	}
+	merged := consensus.Merge(offlineCorrelator(t).Enrich(context.Background(), []model.Finding{terr, tri}))
+
+	var m *model.MergedFinding
+	for i := range merged {
+		if len(merged[i].Members) > 0 && merged[i].Members[0].CanonicalControl == "AVD-AWS-0092" {
+			m = &merged[i]
+			break
+		}
+	}
+	if m == nil {
+		t.Fatal("AVD-AWS-0092 not in merged output")
+	}
+	if m.DetectionCount != 2 {
+		t.Errorf("detectionCount = %d (%v), want 2 (terrascan+trivy)", m.DetectionCount, m.DetectedBy)
+	}
+}
+
 // TestTfsecDerivesAVD: tfsec findings that carry an AVD link get CanonicalControl
 // set to that AVD id, so they correlate directly with Trivy (which speaks AVD).
 func TestTfsecDerivesAVD(t *testing.T) {

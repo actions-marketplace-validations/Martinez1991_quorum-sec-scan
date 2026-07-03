@@ -27,8 +27,12 @@ func BuildKey(f model.Finding) string {
 		return "MISCONFIG|" + fileKey(f.Location.File) + "|" +
 			resourceType(f.Resource) + "|" + controlKey(f)
 	case model.TypeK8sPosture:
-		return "K8S|" + objectRef(f.Resource) + "|" +
-			strings.ToLower(f.Resource.Address) /*container*/ + "|" + controlKey(f)
+		// Key on object + canonical control, NOT the container: engines report at
+		// different granularities (Kubescape at the workload level, Polaris per
+		// container), so including the container would block cross-engine
+		// consensus. Trade-off: two containers failing the same control in the
+		// same workload merge into one finding — acceptable for posture.
+		return "K8S|" + objectRef(f.Resource) + "|" + controlKey(f)
 	case model.TypeImgHardening:
 		return "IMGH|" + controlKey(f)
 	case model.TypeSecret:
