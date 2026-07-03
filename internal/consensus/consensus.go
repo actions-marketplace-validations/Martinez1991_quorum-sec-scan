@@ -19,6 +19,8 @@ var scannerCategory = map[string]string{
 	"grype":      "sca",
 	"checkov":    "iac",
 	"kics":       "iac",
+	"terrascan":  "iac",
+	"tfsec":      "iac",
 	"kubescape":  "k8s",
 	"polaris":    "k8s",
 	"kube-score": "k8s",

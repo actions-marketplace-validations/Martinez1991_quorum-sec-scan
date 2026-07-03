@@ -1,0 +1,29 @@
+{
+  "results": [
+    {
+      "rule_id": "AVD-AWS-0089",
+      "long_id": "aws-s3-enable-bucket-logging",
+      "rule_description": "S3 Bucket does not have logging enabled.",
+      "severity": "MEDIUM",
+      "status": 0,
+      "resource": "aws_s3_bucket.example",
+      "description": "Bucket has logging disabled",
+      "links": [
+        "https://aquasecurity.github.io/tfsec/latest/checks/aws/s3/enable-bucket-logging/",
+        "https://avd.aquasec.com/misconfig/avd-aws-0089"
+      ],
+      "location": { "filename": "/work/main.tf", "start_line": 1, "end_line": 3 }
+    },
+    {
+      "rule_id": "custom-no-avd",
+      "long_id": "custom-no-avd-rule",
+      "rule_description": "Custom rule without an AVD id.",
+      "severity": "LOW",
+      "status": 0,
+      "resource": "aws_s3_bucket.example",
+      "description": "Some custom finding",
+      "links": ["https://example.com/policy"],
+      "location": { "filename": "/work/main.tf", "start_line": 5, "end_line": 6 }
+    }
+  ]
+}

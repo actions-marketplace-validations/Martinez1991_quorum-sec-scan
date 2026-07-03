@@ -52,6 +52,8 @@ func TestRealParse_Counts(t *testing.T) {
 		{"grype-sca", func() ([]model.Finding, error) { return grype{}.parse(readFixture(t, "sca_grype_alpine.json"), "x") }, 1, model.TypeVuln},
 		{"polaris-k8s", func() ([]model.Finding, error) { return polaris{}.parse(readFixture(t, "k8s_polaris.json"), "x") }, 3, model.TypeK8sPosture},
 		{"kubescore-k8s", func() ([]model.Finding, error) { return kubeScore{}.parse(readFixture(t, "k8s_kubescore.json"), "x") }, 2, model.TypeK8sPosture},
+		{"tfsec-iac", func() ([]model.Finding, error) { return tfsec{}.parse(readFixture(t, "iac_tfsec.json"), "x") }, 2, model.TypeMisconfig},
+		{"terrascan-iac", func() ([]model.Finding, error) { return terrascan{}.parse(readFixture(t, "iac_terrascan.json"), "x") }, 2, model.TypeMisconfig},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -144,6 +146,24 @@ func TestRealSCAConsensus(t *testing.T) {
 	}
 	if found.Severity != model.SevCritical {
 		t.Errorf("severity = %q, want CRITICAL", found.Severity)
+	}
+}
+
+// TestTfsecDerivesAVD: tfsec findings that carry an AVD link get CanonicalControl
+// set to that AVD id, so they correlate directly with Trivy (which speaks AVD).
+func TestTfsecDerivesAVD(t *testing.T) {
+	fs, err := tfsec{}.parse(readFixture(t, "iac_tfsec.json"), "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 2 {
+		t.Fatalf("want 2 findings, got %d", len(fs))
+	}
+	if fs[0].CanonicalControl != "AVD-AWS-0089" {
+		t.Errorf("finding 0 CanonicalControl = %q, want AVD-AWS-0089 (from link)", fs[0].CanonicalControl)
+	}
+	if fs[1].CanonicalControl != "" {
+		t.Errorf("finding 1 (no AVD link) CanonicalControl = %q, want empty", fs[1].CanonicalControl)
 	}
 }
 
