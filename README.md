@@ -229,6 +229,19 @@ suppressed finding is still reported as suppressed, never silently dropped.
    count (three linters on one line ≠ strong signal).
 6. **Report** — SARIF (primary), JSON, or XML.
 
+> **Interpreting `multi-detected`.** A finding is multi-detected only when *more
+> than one engine catalogs the same thing*. Two engines corroborate only within a
+> shared domain — VULN is shared by **grype + trivy**; MISCONFIG by **checkov +
+> kics + trivy**; K8S posture is **kubescape**-only; image hardening **dockle**-only.
+> So a low multi-detected count is usually **coverage divergence, not a bug**: on
+> a repo, `grype` (walks the tree) and `trivy fs` (lockfile-driven) often catalog
+> *different* dependency sets, so many VULN findings have no counterpart to
+> corroborate. When both engines do see the same package, they always merge —
+> e.g. a `package-lock.json` with a vulnerable `lodash` yields `detectionCount: 2`
+> on every shared CVE (grype's `GHSA-…` and trivy's `CVE-…` are unified by alias
+> resolution). To raise corroboration, make both engines see the same inputs
+> (committed lock files, same target).
+
 ---
 
 ## Scanners
@@ -280,6 +293,19 @@ docker run --rm -v "$PWD:/work" \
 
 The args are operator-controlled (same trust level as the rest of the command);
 Quorum passes them through verbatim.
+
+In the [GitHub Action](action.yml) these are exposed as inputs — `trivy-args`,
+`grype-args`, `checkov-args`, `kics-args`, `dockle-args`, `kubescape-args` — plus
+`docker-socket: true` to scan an image from the runner's Docker daemon:
+
+```yaml
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: .
+    type: repo
+    checkov-args: --bc-api-key ${{ secrets.PRISMA_API_KEY }} --repo-id org/repo
+    fail-on: high
+```
 
 - **SARIF** (primary) — uses `partialFingerprints` (`quorum/v1` = `sha256(correlationKey)`)
   so GitHub code scanning / DefectDojo dedupe the same finding across runs for
