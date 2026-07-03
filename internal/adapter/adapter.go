@@ -164,7 +164,7 @@ func runCmd(ctx context.Context, bin string, args ...string) ([]byte, error) {
 
 // extraArgs returns operator-supplied extra CLI arguments for a scanner, parsed
 // from the QUORUM_<NAME>_ARGS environment variable (e.g. QUORUM_CHECKOV_ARGS,
-// QUORUM_TRIVY_ARGS). This lets a pipeline widen coverage — extra frameworks or
+// QUORUM_TRIVY_ARGS, QUORUM_KUBE_SCORE_ARGS). This lets a pipeline widen coverage — extra frameworks or
 // checks — or pass a platform API key (e.g. `checkov --bc-api-key <key>` to
 // unlock Prisma Cloud/Bridgecrew policies) without changing the adapter.
 //
@@ -172,11 +172,19 @@ func runCmd(ctx context.Context, bin string, args ...string) ([]byte, error) {
 // trust level as the flags themselves. Values are split shell-style: on
 // whitespace, honoring single and double quotes (no escape or var expansion).
 func extraArgs(name string) []string {
-	raw := strings.TrimSpace(os.Getenv("QUORUM_" + strings.ToUpper(name) + "_ARGS"))
+	raw := strings.TrimSpace(os.Getenv(argsEnvName(name)))
 	if raw == "" {
 		return nil
 	}
 	return splitArgs(raw)
+}
+
+// argsEnvName maps a scanner name to its passthrough env var. Hyphens are
+// normalized to underscores because a POSIX env var name may not contain a
+// hyphen: e.g. "kube-score" → QUORUM_KUBE_SCORE_ARGS (not the invalid
+// QUORUM_KUBE-SCORE_ARGS, which no shell can set).
+func argsEnvName(name string) string {
+	return "QUORUM_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_ARGS"
 }
 
 // splitArgs splits a command-line-ish string into arguments on whitespace,

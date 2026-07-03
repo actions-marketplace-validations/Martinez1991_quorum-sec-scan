@@ -6,190 +6,193 @@
 # KICS ids are the real query UUIDs. Conservative by design: only clearly
 # equivalent controls are grouped (false split > false merge, DESIGN §3/§6).
 
-# ── S3 ───────────────────────────────────────────────────────────────────────
+schemaVersion: 1
+controls:
 
-- canonicalControl: AVD-AWS-0092        # S3 bucket ACL grants public read/write
-  category: public-access
-  cwe: CWE-732
-  title: "S3 bucket com ACL de acesso público"
-  ids:
-    trivy:     [AVD-AWS-0092]
-    checkov:   [CKV_AWS_20]
-    kics:      ["38c5ee0d-7f22-4260-ab72-5073048df100"]   # S3 Bucket ACL Allows Read Or Write to All Users
-    terrascan: [AC_AWS_0210]                              # allUsersReadAccess (verified on aws_s3_bucket ACL)
-    regula:    [FG_R00277]                                # S3 buckets should not be publicly readable
+  # ── S3 ───────────────────────────────────────────────────────────────────────
 
-- canonicalControl: AVD-AWS-0094        # S3 bucket should define a public access block
-  category: public-access
-  title: "S3 bucket sem public access block definido"
-  ids:
-    trivy:   [AVD-AWS-0094]
-    checkov: [CKV2_AWS_6]
-    regula:  [FG_R00229]   # S3 buckets should have all block public access enabled
+  - canonicalControl: AVD-AWS-0092        # S3 bucket ACL grants public read/write
+    category: public-access
+    cwe: CWE-732
+    title: "S3 bucket com ACL de acesso público"
+    ids:
+      trivy:     [AVD-AWS-0092]
+      checkov:   [CKV_AWS_20]
+      kics:      ["38c5ee0d-7f22-4260-ab72-5073048df100"]   # S3 Bucket ACL Allows Read Or Write to All Users
+      terrascan: [AC_AWS_0210]                              # allUsersReadAccess (verified on aws_s3_bucket ACL)
+      regula:    [FG_R00277]                                # S3 buckets should not be publicly readable
 
-- canonicalControl: AVD-AWS-0090        # S3 versioning
-  category: data-protection
-  title: "S3 bucket sem versionamento"
-  ids:
-    trivy:     [AVD-AWS-0090]
-    checkov:   [CKV_AWS_21]
-    kics:      ["568a4d22-3517-44a6-a7ad-6a7eed88722c"]   # S3 Bucket Without Versioning
-    terrascan: [AC_AWS_0214]                              # s3Versioning (verified on aws_s3_bucket)
-    regula:    [FG_R00101]                                # S3 bucket versioning should be enabled
+  - canonicalControl: AVD-AWS-0094        # S3 bucket should define a public access block
+    category: public-access
+    title: "S3 bucket sem public access block definido"
+    ids:
+      trivy:   [AVD-AWS-0094]
+      checkov: [CKV2_AWS_6]
+      regula:  [FG_R00229]   # S3 buckets should have all block public access enabled
 
-- canonicalControl: AVD-AWS-0089        # S3 access logging
-  category: logging
-  title: "S3 bucket sem logging de acesso"
-  ids:
-    trivy:   [AVD-AWS-0089]
-    checkov: [CKV_AWS_18]
-    kics:    ["f861041c-8c9f-4156-acfc-5e6e524f5884"]   # S3 Bucket Logging Disabled
-    regula:  [FG_R00274]                                # S3 bucket access logging should be enabled
+  - canonicalControl: AVD-AWS-0090        # S3 versioning
+    category: data-protection
+    title: "S3 bucket sem versionamento"
+    ids:
+      trivy:     [AVD-AWS-0090]
+      checkov:   [CKV_AWS_21]
+      kics:      ["568a4d22-3517-44a6-a7ad-6a7eed88722c"]   # S3 Bucket Without Versioning
+      terrascan: [AC_AWS_0214]                              # s3Versioning (verified on aws_s3_bucket)
+      regula:    [FG_R00101]                                # S3 bucket versioning should be enabled
 
-- canonicalControl: AVD-AWS-0088        # S3 server-side encryption (at rest)
-  category: encryption
-  cwe: CWE-311
-  title: "S3 bucket sem criptografia em repouso"
-  ids:
-    trivy:   [AVD-AWS-0088]
-    checkov: [CKV_AWS_19]
-    regula:  [FG_R00099]   # S3 bucket server-side encryption should be enabled
+  - canonicalControl: AVD-AWS-0089        # S3 access logging
+    category: logging
+    title: "S3 bucket sem logging de acesso"
+    ids:
+      trivy:   [AVD-AWS-0089]
+      checkov: [CKV_AWS_18]
+      kics:    ["f861041c-8c9f-4156-acfc-5e6e524f5884"]   # S3 Bucket Logging Disabled
+      regula:  [FG_R00274]                                # S3 bucket access logging should be enabled
 
-- canonicalControl: AVD-AWS-0132        # S3 encryption with customer-managed KMS key
-  category: encryption
-  cwe: CWE-311
-  title: "S3 bucket sem criptografia com CMK/KMS"
-  ids:
-    trivy:   [AVD-AWS-0132]
-    checkov: [CKV_AWS_145]
+  - canonicalControl: AVD-AWS-0088        # S3 server-side encryption (at rest)
+    category: encryption
+    cwe: CWE-311
+    title: "S3 bucket sem criptografia em repouso"
+    ids:
+      trivy:   [AVD-AWS-0088]
+      checkov: [CKV_AWS_19]
+      regula:  [FG_R00099]   # S3 bucket server-side encryption should be enabled
 
-# ── IAM ──────────────────────────────────────────────────────────────────────
+  - canonicalControl: AVD-AWS-0132        # S3 encryption with customer-managed KMS key
+    category: encryption
+    cwe: CWE-311
+    title: "S3 bucket sem criptografia com CMK/KMS"
+    ids:
+      trivy:   [AVD-AWS-0132]
+      checkov: [CKV_AWS_145]
 
-- canonicalControl: AVD-AWS-0057        # IAM policy with wildcard actions / full admin
-  category: iam
-  cwe: CWE-269
-  title: "Política IAM com ações curinga (*) / privilégios totais"
-  ids:
-    trivy:   [AVD-AWS-0057]
-    checkov: [CKV_AWS_63, CKV_AWS_62, CKV2_AWS_40]
-    kics:
-      - "575a2155-6af1-4026-b1af-d5bc8fe2a904"          # IAM Policy Grants Full Permissions
-      - "2f37c4a3-58b9-4afe-8a87-d7f1d2286f84"          # IAM Policies With Full Privileges
+  # ── IAM ──────────────────────────────────────────────────────────────────────
 
-- canonicalControl: AVD-AWS-0345        # IAM no inline policies
-  category: iam
-  title: "Política IAM inline (preferir managed policies)"
-  ids:
-    trivy:   [AVD-AWS-0345]
-    checkov: [CKV_AWS_40]
+  - canonicalControl: AVD-AWS-0057        # IAM policy with wildcard actions / full admin
+    category: iam
+    cwe: CWE-269
+    title: "Política IAM com ações curinga (*) / privilégios totais"
+    ids:
+      trivy:   [AVD-AWS-0057]
+      checkov: [CKV_AWS_63, CKV_AWS_62, CKV2_AWS_40]
+      kics:
+        - "575a2155-6af1-4026-b1af-d5bc8fe2a904"          # IAM Policy Grants Full Permissions
+        - "2f37c4a3-58b9-4afe-8a87-d7f1d2286f84"          # IAM Policies With Full Privileges
 
-- canonicalControl: AVD-AWS-0167        # IAM no user-attached policies
-  category: iam
-  title: "Política IAM anexada diretamente a usuário"
-  ids:
-    trivy:   [AVD-AWS-0167]
-    checkov: [CKV_AWS_273]
+  - canonicalControl: AVD-AWS-0345        # IAM no inline policies
+    category: iam
+    title: "Política IAM inline (preferir managed policies)"
+    ids:
+      trivy:   [AVD-AWS-0345]
+      checkov: [CKV_AWS_40]
 
-- canonicalControl: AVD-AWS-0026        # EBS volume encryption at rest
-  category: encryption
-  cwe: CWE-311
-  title: "Volume EBS sem criptografia em repouso"
-  ids:
-    trivy:  [AVD-AWS-0026]
-    regula: [FG_R00016]   # EBS volume encryption should be enabled (verified on aws_ebs_volume)
+  - canonicalControl: AVD-AWS-0167        # IAM no user-attached policies
+    category: iam
+    title: "Política IAM anexada diretamente a usuário"
+    ids:
+      trivy:   [AVD-AWS-0167]
+      checkov: [CKV_AWS_273]
 
-- canonicalControl: AVD-AWS-0107        # Security group allows unrestricted ingress
-  category: network
-  cwe: CWE-284
-  title: "Security group permite ingresso irrestrito (0.0.0.0/0)"
-  ids:
-    trivy:     [AVD-AWS-0107]
-    terrascan: [AC_AWS_0231]   # unrestrictedIngressAccess (verified on aws_security_group)
+  - canonicalControl: AVD-AWS-0026        # EBS volume encryption at rest
+    category: encryption
+    cwe: CWE-311
+    title: "Volume EBS sem criptografia em repouso"
+    ids:
+      trivy:  [AVD-AWS-0026]
+      regula: [FG_R00016]   # EBS volume encryption should be enabled (verified on aws_ebs_volume)
 
-- canonicalControl: AVD-AWS-0080        # RDS storage encryption at rest
-  category: encryption
-  cwe: CWE-311
-  title: "Instância RDS sem criptografia em repouso"
-  ids:
-    trivy:     [AVD-AWS-0080]
-    checkov:   [CKV_AWS_16]
-    kics:      ["08bd0760-8752-44e1-9779-7bb369b2b4e4"]
-    terrascan: [AC_AWS_0058]   # rdsHasStorageEncrypted
-    regula:    [FG_R00093]
+  - canonicalControl: AVD-AWS-0107        # Security group allows unrestricted ingress
+    category: network
+    cwe: CWE-284
+    title: "Security group permite ingresso irrestrito (0.0.0.0/0)"
+    ids:
+      trivy:     [AVD-AWS-0107]
+      terrascan: [AC_AWS_0231]   # unrestrictedIngressAccess (verified on aws_security_group)
 
-- canonicalControl: AVD-AWS-0180        # RDS publicly accessible
-  category: public-access
-  title: "Instância RDS publicamente acessível"
-  ids:
-    trivy:     [AVD-AWS-0180]
-    checkov:   [CKV_AWS_17]
-    kics:      ["35113e6f-2c6b-414d-beec-7a9482d3b2d1"]
-    terrascan: [AC_AWS_0054]   # rdsPubliclyAccessible
-    regula:    [FG_R00278]
+  - canonicalControl: AVD-AWS-0080        # RDS storage encryption at rest
+    category: encryption
+    cwe: CWE-311
+    title: "Instância RDS sem criptografia em repouso"
+    ids:
+      trivy:     [AVD-AWS-0080]
+      checkov:   [CKV_AWS_16]
+      kics:      ["08bd0760-8752-44e1-9779-7bb369b2b4e4"]
+      terrascan: [AC_AWS_0058]   # rdsHasStorageEncrypted
+      regula:    [FG_R00093]
 
-- canonicalControl: AVD-AWS-0176        # RDS IAM database authentication
-  category: iam
-  title: "RDS sem autenticação IAM de banco"
-  ids:
-    trivy:     [AVD-AWS-0176]
-    checkov:   [CKV_AWS_161]
-    kics:      ["88fd05e0-ac0e-43d2-ba6d-fc0ba60ae1a6"]
-    terrascan: [AC_AWS_0053]   # rdsIamAuthEnabled
+  - canonicalControl: AVD-AWS-0180        # RDS publicly accessible
+    category: public-access
+    title: "Instância RDS publicamente acessível"
+    ids:
+      trivy:     [AVD-AWS-0180]
+      checkov:   [CKV_AWS_17]
+      kics:      ["35113e6f-2c6b-414d-beec-7a9482d3b2d1"]
+      terrascan: [AC_AWS_0054]   # rdsPubliclyAccessible
+      regula:    [FG_R00278]
 
-- canonicalControl: AVD-AWS-0077        # RDS backup retention
-  category: reliability
-  title: "RDS sem retenção de backup"
-  ids:
-    trivy:     [AVD-AWS-0077]
-    kics:      ["1dc73fb4-5b51-430c-8c5f-25dcf9090b02"]
-    terrascan: [AC_AWS_0052]   # rdsBackupDisabled
-    regula:    [FG_R00107]
+  - canonicalControl: AVD-AWS-0176        # RDS IAM database authentication
+    category: iam
+    title: "RDS sem autenticação IAM de banco"
+    ids:
+      trivy:     [AVD-AWS-0176]
+      checkov:   [CKV_AWS_161]
+      kics:      ["88fd05e0-ac0e-43d2-ba6d-fc0ba60ae1a6"]
+      terrascan: [AC_AWS_0053]   # rdsIamAuthEnabled
 
-- canonicalControl: AVD-AWS-0065        # KMS customer key auto-rotation
-  category: encryption
-  title: "Chave KMS sem rotação automática"
-  ids:
-    trivy:     [AVD-AWS-0065]
-    checkov:   [CKV_AWS_7]
-    kics:      ["22fbfeac-7b5a-421a-8a27-7a2178bb910b"]   # CMK Rotation Disabled
-    terrascan: [AC_AWS_0160]                              # kmsKeyRotationDisabled
-    regula:    [FG_R00036]
+  - canonicalControl: AVD-AWS-0077        # RDS backup retention
+    category: reliability
+    title: "RDS sem retenção de backup"
+    ids:
+      trivy:     [AVD-AWS-0077]
+      kics:      ["1dc73fb4-5b51-430c-8c5f-25dcf9090b02"]
+      terrascan: [AC_AWS_0052]   # rdsBackupDisabled
+      regula:    [FG_R00107]
 
-- canonicalControl: AVD-AWS-0015        # CloudTrail logs encrypted with CMK
-  category: encryption
-  title: "CloudTrail sem criptografia dos logs com CMK"
-  ids:
-    trivy:     [AVD-AWS-0015]
-    checkov:   [CKV_AWS_35]
-    kics:      ["5d9e3164-9265-470c-9a10-57ae454ac0c7"]   # CloudTrail Log Files Not Encrypted
-    terrascan: [AC_AWS_0033]                              # cloudTrailLogNotEncrypted
-    regula:    [FG_R00035]
+  - canonicalControl: AVD-AWS-0065        # KMS customer key auto-rotation
+    category: encryption
+    title: "Chave KMS sem rotação automática"
+    ids:
+      trivy:     [AVD-AWS-0065]
+      checkov:   [CKV_AWS_7]
+      kics:      ["22fbfeac-7b5a-421a-8a27-7a2178bb910b"]   # CMK Rotation Disabled
+      terrascan: [AC_AWS_0160]                              # kmsKeyRotationDisabled
+      regula:    [FG_R00036]
 
-- canonicalControl: AVD-AWS-0016        # CloudTrail log file validation
-  category: integrity
-  title: "CloudTrail sem validação de integridade dos logs"
-  ids:
-    trivy:     [AVD-AWS-0016]
-    checkov:   [CKV_AWS_36]
-    kics:      ["52ffcfa6-6c70-4ea6-8376-d828d3961669"]   # CloudTrail Log File Validation Disabled
-    terrascan: [AC_AWS_0446]                              # cloudTrailLogValidationDisabled
-    regula:    [FG_R00027]
+  - canonicalControl: AVD-AWS-0015        # CloudTrail logs encrypted with CMK
+    category: encryption
+    title: "CloudTrail sem criptografia dos logs com CMK"
+    ids:
+      trivy:     [AVD-AWS-0015]
+      checkov:   [CKV_AWS_35]
+      kics:      ["5d9e3164-9265-470c-9a10-57ae454ac0c7"]   # CloudTrail Log Files Not Encrypted
+      terrascan: [AC_AWS_0033]                              # cloudTrailLogNotEncrypted
+      regula:    [FG_R00035]
 
-- canonicalControl: AVD-AWS-0014        # CloudTrail enabled in all regions
-  category: logging
-  title: "CloudTrail não habilitado em todas as regiões"
-  ids:
-    trivy:     [AVD-AWS-0014]
-    checkov:   [CKV_AWS_67]
-    kics:      ["8173d5eb-96b5-4aa6-a71b-ecfa153c123d"]   # CloudTrail Multi Region Disabled
-    terrascan: [AC_AWS_0448]                              # cloudTrailMultiRegionEnabled
+  - canonicalControl: AVD-AWS-0016        # CloudTrail log file validation
+    category: integrity
+    title: "CloudTrail sem validação de integridade dos logs"
+    ids:
+      trivy:     [AVD-AWS-0016]
+      checkov:   [CKV_AWS_36]
+      kics:      ["52ffcfa6-6c70-4ea6-8376-d828d3961669"]   # CloudTrail Log File Validation Disabled
+      terrascan: [AC_AWS_0446]                              # cloudTrailLogValidationDisabled
+      regula:    [FG_R00027]
 
-- canonicalControl: AVD-AWS-0178        # VPC flow logs enabled
-  category: logging
-  title: "VPC sem flow logs habilitados"
-  ids:
-    trivy:     [AVD-AWS-0178]
-    checkov:   [CKV2_AWS_11]
-    kics:      ["f83121ea-03da-434f-9277-9cd247ab3047"]   # VPC FlowLogs Disabled
-    terrascan: [AC_AWS_0369]                              # vpcFlowLogsNotEnabled
-    regula:    [FG_R00054]
+  - canonicalControl: AVD-AWS-0014        # CloudTrail enabled in all regions
+    category: logging
+    title: "CloudTrail não habilitado em todas as regiões"
+    ids:
+      trivy:     [AVD-AWS-0014]
+      checkov:   [CKV_AWS_67]
+      kics:      ["8173d5eb-96b5-4aa6-a71b-ecfa153c123d"]   # CloudTrail Multi Region Disabled
+      terrascan: [AC_AWS_0448]                              # cloudTrailMultiRegionEnabled
+
+  - canonicalControl: AVD-AWS-0178        # VPC flow logs enabled
+    category: logging
+    title: "VPC sem flow logs habilitados"
+    ids:
+      trivy:     [AVD-AWS-0178]
+      checkov:   [CKV2_AWS_11]
+      kics:      ["f83121ea-03da-434f-9277-9cd247ab3047"]   # VPC FlowLogs Disabled
+      terrascan: [AC_AWS_0369]                              # vpcFlowLogsNotEnabled
+      regula:    [FG_R00054]

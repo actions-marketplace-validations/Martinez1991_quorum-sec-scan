@@ -112,6 +112,20 @@ func TestExtraArgs(t *testing.T) {
 	}
 }
 
+// A scanner name with a hyphen must map to a valid POSIX env var (hyphen -> _),
+// otherwise the passthrough is unreachable (no shell can set QUORUM_KUBE-SCORE_ARGS).
+func TestArgsEnvNameHyphen(t *testing.T) {
+	if got, want := argsEnvName("kube-score"), "QUORUM_KUBE_SCORE_ARGS"; got != want {
+		t.Fatalf("argsEnvName(kube-score) = %q, want %q", got, want)
+	}
+	t.Setenv("QUORUM_KUBE_SCORE_ARGS", "--output-version v2")
+	got := extraArgs("kube-score")
+	want := []string{"--output-version", "v2"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("extraArgs(kube-score) = %v, want %v", got, want)
+	}
+}
+
 // Contract tests: parse versioned fixtures of each tool's real output. When a
 // scanner changes its format, these break before production does (DESIGN §5).
 
