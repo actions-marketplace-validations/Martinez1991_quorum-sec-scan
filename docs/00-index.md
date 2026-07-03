@@ -149,7 +149,7 @@ backlog ([17-backlog](17-backlog.md)) e melhorias ([20-melhorias](20-melhorias.m
 | G-01 | **Versão divergente**: `report.Version` hardcoded `0.1.0` vs produto v0.2.3; intenção (contrato estável vs defasagem) não clara no código. | Médio | 05 |
 | G-02 | ✅ **Resolvido na v0.2.4 ([#18](https://github.com/Martinez1991/quorum-sec-scan/issues/18)).** ~~`durationMs` em `scanners[]` serializava como nanosegundos~~ — agora `ScannerRun.MarshalJSON` emite milissegundos, coerente com `summary.durationMs`. | Médio | 06 |
 | G-03 | **`polaris`** referenciado em consenso sem adapter correspondente em `internal/adapter`. | Baixo | 02, 05, 09, 16 |
-| G-04 | **Cache de aliases sem TTL, sem versão de esquema e sem locking entre processos**; execuções concorrentes podem perder entradas (sem corrupção); mudança incompatível tolerada como cache vazio sem aviso. | Médio | 07, 02 |
+| G-04 | ⚠️ **Parcialmente resolvido na v0.4.1**: o cache de aliases agora tem **`schemaVersion`** (formato versionado; arquivo incompatível/legado → cache vazio, sem mis-parse). **Resta**: sem TTL e sem locking entre processos. | Baixo | 07, 02 |
 | G-05 | **Crosswalk YAML sem campo de versão**; esquema implícito no struct `Control`, sem migração automática. | Baixo | 07 |
 | G-06 | **Grype DB congelado** no build da `:full` — ainda pode perder CVEs recentes sem rebuild/repull (staleness por design). ⚠️ **Bug corrigido na v0.2.6**: faltava `GRYPE_DB_VALIDATE_AGE=false`, então após 5 dias o grype **falhava todo scan** (validação de idade do DB); agora o DB embutido não expira (só envelhece). | Alto | 07, 18 |
 | G-07 | ⚠️ **Muito melhorado na v0.4.0**: imagens base (`golang`, `alpine`) agora pinadas por `@sha256`; ✅ **SBOM SPDX** atestado (`actions/attest-sbom`) para a imagem e gerado (syft) para os binários (GoReleaser), além do BuildKit `sbom:true`. **Resta**: instaladores `curl\|sh`/`pip` (Grype/Syft/Kubescape/Checkov) ainda por versão+checksum, não `@sha256` pleno. | Médio | 03, 12, 18 |
@@ -157,7 +157,7 @@ backlog ([17-backlog](17-backlog.md)) e melhorias ([20-melhorias](20-melhorias.m
 | G-09 | ✅ **Resolvido na v0.2.4 ([#15](https://github.com/Martinez1991/quorum-sec-scan/issues/15)).** ~~`--output` sem `Clean` (perm 0644)~~ — agora `filepath.Clean` + escrita com perm `0o600` (R3). | Alto | 12 |
 | G-10 | ✅ **Resolvido na v0.2.4 ([#16](https://github.com/Martinez1991/quorum-sec-scan/issues/16)).** ~~`id` da OSV sem `url.PathEscape`/validação~~ — agora validado (`^[A-Za-z][A-Za-z0-9._-]{0,127}$`) + `url.PathEscape` (R6). | Médio | 12 |
 | G-11 | ✅ **Resolvido na v0.2.4 ([#17](https://github.com/Martinez1991/quorum-sec-scan/issues/17)).** ~~ref do alvo sem rejeição de `-`~~ — agora o boundary da CLI recusa target iniciando com `-` (R1 argument injection). | Médio | 12 |
-| G-12 | **Sem cap de bytes no stdout do scanner** e sem limite de tamanho de alvo (R2/R5 DoS). | Médio | 12 |
+| G-12 | ⚠️ **Parcialmente resolvido na v0.4.1**: `runCmd` agora **limita o stdout do scanner** (512 MiB, `QUORUM_MAX_OUTPUT_BYTES`) e aborta com erro claro em vez de estourar memória (R2). **Resta**: limite explícito de tamanho de alvo (R5). | Baixo | 12 |
 | G-13 | **`aliases.json` sem integridade/assinatura** (perm 0644): risco de cache poisoning (R7). | Médio | 12 |
 | G-14 | **Sem redaction de valores de segredo** no relatório (R8). | Médio | 12 |
 | G-15 | **Cobertura de testes não coletada no CI**; `internal/{model,purl,consensus,crosswalk}` sem `_test.go` dedicado; e2e não-determinístico (gate só checa `multiDetected>=1`). | Médio | 15 |

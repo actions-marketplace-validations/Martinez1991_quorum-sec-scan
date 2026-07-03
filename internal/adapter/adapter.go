@@ -10,10 +10,48 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/quorum-sec/quorum/internal/model"
 )
+
+// defaultMaxOutputBytes caps how much stdout we buffer from a scanner. A
+// malicious target/scanner (or a zip/xml bomb) could otherwise stream gigabytes
+// and OOM the process. 512 MiB is far above any real report; override with
+// QUORUM_MAX_OUTPUT_BYTES (bytes).
+const defaultMaxOutputBytes = 512 << 20
+
+func maxOutputBytes() int {
+	if v := strings.TrimSpace(os.Getenv("QUORUM_MAX_OUTPUT_BYTES")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return defaultMaxOutputBytes
+}
+
+// capWriter buffers up to max bytes and then quietly discards the rest, setting
+// `over`. It keeps returning len(p) so the child process's pipe never blocks or
+// errors — we detect truncation after the run and fail cleanly.
+type capWriter struct {
+	buf  bytes.Buffer
+	max  int
+	over bool
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if !w.over {
+		if room := w.max - w.buf.Len(); room > 0 {
+			if len(p) <= room {
+				return w.buf.Write(p)
+			}
+			_, _ = w.buf.Write(p[:room])
+		}
+		w.over = true
+	}
+	return len(p), nil
+}
 
 // secretTokenRe matches long, secret-looking tokens (keys, base64/hex blobs).
 // Short words fall through so the surrounding context stays readable.
@@ -106,17 +144,22 @@ func Names() []string {
 // because they found issues (that is a successful scan, not a failure).
 func runCmd(ctx context.Context, bin string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
+	max := maxOutputBytes()
+	stdout := &capWriter{max: max}
+	var stderr bytes.Buffer
+	cmd.Stdout = stdout
 	cmd.Stderr = &stderr
 	err := cmd.Run()
+	if stdout.over {
+		return nil, fmt.Errorf("%s: output exceeded %d bytes — aborting to avoid OOM (raise QUORUM_MAX_OUTPUT_BYTES to override)", bin, max)
+	}
 	if err != nil {
-		if stdout.Len() == 0 {
+		if stdout.buf.Len() == 0 {
 			return nil, fmt.Errorf("%s %s: %w: %s", bin, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 		}
 		// Non-zero exit but produced output: treat as success (findings-found convention).
 	}
-	return stdout.Bytes(), nil
+	return stdout.buf.Bytes(), nil
 }
 
 // extraArgs returns operator-supplied extra CLI arguments for a scanner, parsed

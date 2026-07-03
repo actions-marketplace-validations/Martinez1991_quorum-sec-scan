@@ -10,6 +10,17 @@ import (
 	"sync"
 )
 
+// schemaVersion is the on-disk cache format version. A file with a different
+// version is treated as absent (one-time rebuild) rather than mis-parsed — this
+// lets the format evolve without a migration script or corrupt reads.
+const schemaVersion = 1
+
+// diskFormat is the versioned on-disk envelope for the cache.
+type diskFormat struct {
+	SchemaVersion int               `json:"schemaVersion"`
+	Data          map[string]string `json:"data"`
+}
+
 // Store is an in-memory map flushed to disk on Put.
 type Store struct {
 	mu   sync.RWMutex
@@ -26,7 +37,12 @@ func Open(path string) *Store {
 		return s
 	}
 	if b, err := os.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &s.data)
+		var df diskFormat
+		// Only adopt the file when it parses AND matches the current schema; a
+		// legacy/incompatible/corrupt file degrades to an empty cache.
+		if json.Unmarshal(b, &df) == nil && df.SchemaVersion == schemaVersion && df.Data != nil {
+			s.data = df.Data
+		}
 	}
 	return s
 }
@@ -62,7 +78,7 @@ func (s *Store) Put(key, value string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
-	if b, err := json.MarshalIndent(snapshot, "", "  "); err == nil {
+	if b, err := json.MarshalIndent(diskFormat{SchemaVersion: schemaVersion, Data: snapshot}, "", "  "); err == nil {
 		tmp := path + ".tmp"
 		// 0o600: the cache is per-user data; no reason to be world-readable.
 		if os.WriteFile(tmp, b, 0o600) == nil {

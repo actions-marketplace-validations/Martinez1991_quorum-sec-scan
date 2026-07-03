@@ -1,9 +1,28 @@
 package cache
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestStoreIgnoresIncompatibleSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aliases.json")
+	// A file from a future/legacy schema must be ignored, not mis-parsed.
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":999,"data":{"GHSA-x":"CVE-9"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := Open(path); s.Len() != 0 {
+		t.Errorf("incompatible schema should load empty, got Len=%d", s.Len())
+	}
+	// A legacy flat map (no envelope) is also ignored gracefully.
+	if err := os.WriteFile(path, []byte(`{"GHSA-x":"CVE-9"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := Open(path); s.Len() != 0 {
+		t.Errorf("legacy flat cache should load empty, got Len=%d", s.Len())
+	}
+}
 
 func TestStorePutGetPersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "aliases.json")

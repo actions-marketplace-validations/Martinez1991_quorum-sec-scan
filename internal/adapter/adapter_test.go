@@ -36,6 +36,45 @@ func TestSplitArgs(t *testing.T) {
 	}
 }
 
+func TestCapWriter(t *testing.T) {
+	w := &capWriter{max: 10}
+	n, err := w.Write([]byte("hello")) // 5 bytes, under cap
+	if err != nil || n != 5 {
+		t.Fatalf("write1 n=%d err=%v", n, err)
+	}
+	if w.over {
+		t.Fatal("should not be over after 5/10 bytes")
+	}
+	// Write past the cap: reports full length (pipe stays healthy) but truncates.
+	n, err = w.Write([]byte("world!!!!!")) // would total 15 > 10
+	if err != nil || n != 10 {
+		t.Fatalf("write2 should report len(p)=10, got n=%d err=%v", n, err)
+	}
+	if !w.over {
+		t.Fatal("expected over=true past the cap")
+	}
+	if w.buf.Len() != 10 {
+		t.Fatalf("buffer should be capped at 10, got %d", w.buf.Len())
+	}
+	if got := w.buf.String(); got != "helloworld" {
+		t.Fatalf("buffered = %q, want %q", got, "helloworld")
+	}
+}
+
+func TestMaxOutputBytes(t *testing.T) {
+	if maxOutputBytes() != defaultMaxOutputBytes {
+		t.Errorf("default = %d, want %d", maxOutputBytes(), defaultMaxOutputBytes)
+	}
+	t.Setenv("QUORUM_MAX_OUTPUT_BYTES", "1024")
+	if maxOutputBytes() != 1024 {
+		t.Errorf("override = %d, want 1024", maxOutputBytes())
+	}
+	t.Setenv("QUORUM_MAX_OUTPUT_BYTES", "garbage")
+	if maxOutputBytes() != defaultMaxOutputBytes {
+		t.Errorf("bad value should fall back to default")
+	}
+}
+
 func TestRedactSecretText(t *testing.T) {
 	secret := "AKIAIOSFODNN7EXAMPLE"
 	in := "aws_key = " + secret
