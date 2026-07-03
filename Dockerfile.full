@@ -15,6 +15,7 @@ ARG SYFT_VERSION=v1.11.0
 ARG DOCKLE_VERSION=0.4.14
 ARG KICS_VERSION=v2.1.3
 ARG KUBESCAPE_VERSION=v3.0.8
+ARG KUBESCAPE_SHA256=a61cfa4b4474d42745131179eadadebaed2ab902b6679d39ddd2f2faec239048
 ARG CHECKOV_VERSION=3.3.6
 
 # Pull prebuilt scanner binaries from their official images, PINNED BY DIGEST
@@ -40,6 +41,7 @@ ARG GRYPE_VERSION
 ARG SYFT_VERSION
 ARG DOCKLE_VERSION
 ARG KUBESCAPE_VERSION
+ARG KUBESCAPE_SHA256
 ARG CHECKOV_VERSION
 
 RUN apk add --no-cache ca-certificates bash curl tar python3 py3-pip git docker-cli
@@ -86,10 +88,14 @@ RUN set -eux; \
     tar -xzf /tmp/dockle.tgz -C /usr/local/bin dockle; \
     rm -f /tmp/dockle.tgz /tmp/dockle.sha256
 
-# Kubescape via official installer.
-RUN curl -sSfL https://github.com/kubescape/kubescape/releases/download/${KUBESCAPE_VERSION}/kubescape-ubuntu-latest \
-      -o /usr/local/bin/kubescape && chmod +x /usr/local/bin/kubescape || \
-    curl -sSfL https://raw.githubusercontent.com/kubescape/kubescape/master/install.sh | bash
+# Kubescape: pinned binary verified by SHA256. No `curl | bash` fallback (that
+# would defeat the pin). Re-resolve KUBESCAPE_SHA256 when bumping KUBESCAPE_VERSION:
+#   curl -sSfL .../${KUBESCAPE_VERSION}/kubescape-ubuntu-latest | sha256sum
+RUN set -eux; \
+    curl -sSfL "https://github.com/kubescape/kubescape/releases/download/${KUBESCAPE_VERSION}/kubescape-ubuntu-latest" \
+      -o /usr/local/bin/kubescape; \
+    echo "${KUBESCAPE_SHA256}  /usr/local/bin/kubescape" | sha256sum -c -; \
+    chmod +x /usr/local/bin/kubescape
 
 # Checkov in an isolated venv.
 RUN python3 -m venv /opt/checkov && \

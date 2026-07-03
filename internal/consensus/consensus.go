@@ -20,7 +20,6 @@ var scannerCategory = map[string]string{
 	"checkov":   "iac",
 	"kics":      "iac",
 	"kubescape": "k8s",
-	"polaris":   "k8s",
 	"dockle":    "hardening",
 }
 
