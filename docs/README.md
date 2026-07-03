@@ -47,6 +47,7 @@ como tal (com justificativa e, quando útil, "proposta futura" separada):
 | 18 | [Matriz de Riscos](18-riscos.md) | Riscos técnicos/supply-chain/operacionais. |
 | 19 | [Custos](19-custos.md) | Actions/GHCR/headcount, licenças, câmbio. |
 | 20 | [Melhorias](20-melhorias.md) | Oportunidades priorizadas (impacto × esforço). |
+| 21 | [Proposta — IA consultiva](21-proposta-ia.md) | Forward-looking: recomendações + remediação + RAG OWASP, sem tocar o núcleo. |
 | 99 | [Checklists](99-checklists.md) | Adoção, QA, segurança, deploy e produção. |
 
 ## Trilhas rápidas por papel
