@@ -113,9 +113,13 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
+          # retry: keyless signing depends on the GitHub OIDC endpoint + Sigstore
+          # (Fulcio/Rekor); those occasionally time out on longer builds and the
+          # OIDC token expires mid-sign. Each attempt re-fetches a fresh token.
+          retry() { for i in 1 2 3 4; do "$@" && return 0; echo "attempt $i failed; retrying in $((i*15))s" >&2; sleep $((i*15)); done; return 1; }
           # Sign the (multi-arch) manifest digest once — covers every tag that
           # points at it. Keyless: identity comes from the GitHub OIDC token.
-          cosign sign --yes "${IMAGE}@${DIGEST}"
+          retry cosign sign --yes "${IMAGE}@${DIGEST}"
 
       - name: Attest SLSA build provenance
         # Generates a signed SLSA v1 provenance attestation for the image and
@@ -134,9 +138,10 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
+          retry() { for i in 1 2 3 4; do "$@" && return 0; echo "attempt $i failed; retrying in $((i*15))s" >&2; sleep $((i*15)); done; return 1; }
           # Re-verify the just-pushed attestation end-to-end (Sigstore transparency
           # log + GitHub OIDC identity) so a broken attestation fails the release.
-          gh attestation verify "oci://${IMAGE}@${DIGEST}" \
+          retry gh attestation verify "oci://${IMAGE}@${DIGEST}" \
             --repo "${GITHUB_REPOSITORY}"
 
       - name: Generate image SBOM (syft)
@@ -216,7 +221,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          retry() { for i in 1 2 3 4; do "$@" && return 0; echo "attempt $i failed; retrying in $((i*15))s" >&2; sleep $((i*15)); done; return 1; }
           # Spot-check one artifact against its just-created attestation.
           shopt -s nullglob
           artifacts=(dist/quorum_*_linux_amd64.tar.gz)
-          gh attestation verify "${artifacts[0]}" --repo "${GITHUB_REPOSITORY}"
+          retry gh attestation verify "${artifacts[0]}" --repo "${GITHUB_REPOSITORY}"
