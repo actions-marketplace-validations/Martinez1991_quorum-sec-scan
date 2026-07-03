@@ -9,8 +9,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// build-time overridable version (set via -ldflags "-X main.version=...").
-var version = "0.1.0"
+// version is stamped at build time via -ldflags "-X main.version=<semver>"
+// (GoReleaser and both Dockerfiles do this). The "dev" fallback marks an
+// un-stamped local `go build` so a dev binary never masquerades as a real
+// release — this also flows into report.Version / the SARIF driver version.
+var version = "dev"
 
 func newRootCmd() *cobra.Command {
 	report.Version = version
