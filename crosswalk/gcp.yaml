@@ -42,3 +42,20 @@ controls:
     ids:
       trivy: [AVD-GCP-0071]
       kics:  ["c4dcdcdf-10dd-4bf4-b4a0-8f6239e6aaa0"]       # SSH Access Is Not Restricted
+
+  - canonicalControl: AVD-GCP-0015        # Cloud SQL requires SSL
+    category: encryption
+    title: "Cloud SQL sem exigência de SSL"
+    ids:
+      trivy:     [AVD-GCP-0015]
+      kics:      ["02474449-71aa-40a1-87ae-e14497747b00"]   # SQL DB Instance With SSL Disabled
+      terrascan: [AC_GCP_0003]                              # checkRequireSSLEnabled
+      regula:    [FG_R00433]
+
+  - canonicalControl: AVD-GCP-0024        # Cloud SQL automated backups
+    category: reliability
+    title: "Cloud SQL sem backups automáticos"
+    ids:
+      trivy:  [AVD-GCP-0024]
+      kics:   ["cf3c7631-cd1e-42f3-8801-a561214a6e79"]      # SQL DB Instance Backup Disabled
+      regula: [FG_R00436]
