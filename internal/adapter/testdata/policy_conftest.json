@@ -1,0 +1,13 @@
+[
+  {
+    "filename": "deployment.yaml",
+    "namespace": "main",
+    "successes": 1,
+    "failures": [
+      { "msg": "Containers must not run as root" }
+    ],
+    "warnings": [
+      { "msg": "Containers should set resource limits" }
+    ]
+  }
+]

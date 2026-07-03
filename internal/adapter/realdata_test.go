@@ -54,6 +54,8 @@ func TestRealParse_Counts(t *testing.T) {
 		{"kubescore-k8s", func() ([]model.Finding, error) { return kubeScore{}.parse(readFixture(t, "k8s_kubescore.json"), "x") }, 2, model.TypeK8sPosture},
 		{"tfsec-iac", func() ([]model.Finding, error) { return tfsec{}.parse(readFixture(t, "iac_tfsec.json"), "x") }, 2, model.TypeMisconfig},
 		{"terrascan-iac", func() ([]model.Finding, error) { return terrascan{}.parse(readFixture(t, "iac_terrascan.json"), "x") }, 2, model.TypeMisconfig},
+		{"regula-iac", func() ([]model.Finding, error) { return regula{}.parse(readFixture(t, "iac_regula.json"), "x") }, 2, model.TypeMisconfig},
+		{"conftest-policy", func() ([]model.Finding, error) { return conftest{}.parse(readFixture(t, "policy_conftest.json"), "x") }, 2, model.TypeMisconfig},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

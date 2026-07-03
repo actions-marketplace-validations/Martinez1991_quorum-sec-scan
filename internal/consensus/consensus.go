@@ -21,6 +21,8 @@ var scannerCategory = map[string]string{
 	"kics":       "iac",
 	"terrascan":  "iac",
 	"tfsec":      "iac",
+	"regula":     "iac",
+	"conftest":   "policy",
 	"kubescape":  "k8s",
 	"polaris":    "k8s",
 	"kube-score": "k8s",

@@ -1,0 +1,36 @@
+{
+  "rule_results": [
+    {
+      "rule_id": "FG_R00099",
+      "rule_name": "tf_aws_s3_bucket_acl",
+      "rule_summary": "S3 bucket ACL must not grant public access",
+      "rule_message": "Bucket allows public-read",
+      "rule_severity": "High",
+      "rule_result": "FAIL",
+      "resource_id": "aws_s3_bucket.data",
+      "resource_type": "aws_s3_bucket",
+      "filepath": "main.tf"
+    },
+    {
+      "rule_id": "FG_R00100",
+      "rule_name": "tf_aws_iam_wildcard",
+      "rule_summary": "IAM policy should not allow wildcard actions",
+      "rule_severity": "Medium",
+      "rule_result": "FAIL",
+      "resource_id": "aws_iam_policy.admin",
+      "resource_type": "aws_iam_policy",
+      "filepath": "main.tf"
+    },
+    {
+      "rule_id": "FG_R00101",
+      "rule_name": "tf_aws_ok",
+      "rule_summary": "Some passing control",
+      "rule_severity": "Low",
+      "rule_result": "PASS",
+      "resource_id": "aws_s3_bucket.data",
+      "resource_type": "aws_s3_bucket",
+      "filepath": "main.tf"
+    }
+  ],
+  "summary": { "rule_results": { "FAIL": 2, "PASS": 1 } }
+}
