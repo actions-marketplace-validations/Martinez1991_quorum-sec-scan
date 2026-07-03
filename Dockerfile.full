@@ -19,6 +19,8 @@ ARG KUBESCAPE_SHA256=a61cfa4b4474d42745131179eadadebaed2ab902b6679d39ddd2f2faec2
 ARG CHECKOV_VERSION=3.3.6
 ARG POLARIS_VERSION=10.2.0
 ARG KUBE_SCORE_VERSION=1.20.0
+ARG TFSEC_VERSION=1.28.14
+ARG TERRASCAN_VERSION=1.19.9
 
 # Pull prebuilt scanner binaries from their official images, PINNED BY DIGEST
 # (the tag is kept alongside for readability). Re-resolve digests when bumping a
@@ -47,6 +49,8 @@ ARG KUBESCAPE_SHA256
 ARG CHECKOV_VERSION
 ARG POLARIS_VERSION
 ARG KUBE_SCORE_VERSION
+ARG TFSEC_VERSION
+ARG TERRASCAN_VERSION
 
 RUN apk add --no-cache ca-certificates bash curl tar python3 py3-pip git docker-cli
 
@@ -118,6 +122,28 @@ RUN set -eux; \
     grep "kube-score_${KUBE_SCORE_VERSION}_linux_amd64.tar.gz" /tmp/kube-score.sha | awk '{print $1"  /tmp/kube-score.tgz"}' | sha256sum -c -; \
     tar -xzf /tmp/kube-score.tgz -C /usr/local/bin kube-score; \
     rm -f /tmp/kube-score.tgz /tmp/kube-score.sha
+
+# tfsec (Terraform static analysis) — raw binary verified via tfsec_checksums.txt.
+# NOTE: tfsec is deprecated upstream (folded into Trivy); kept as a distinct
+# engine. It emits AVD ids, so its findings correlate with Trivy.
+RUN set -eux; \
+    base="https://github.com/aquasecurity/tfsec/releases/download/v${TFSEC_VERSION}"; \
+    curl -sSfL -o /usr/local/bin/tfsec "${base}/tfsec-linux-amd64"; \
+    curl -sSfL -o /tmp/tfsec.sha "${base}/tfsec_checksums.txt"; \
+    grep "tfsec-linux-amd64$" /tmp/tfsec.sha | awk '{print $1"  /usr/local/bin/tfsec"}' | sha256sum -c -; \
+    chmod +x /usr/local/bin/tfsec; rm -f /tmp/tfsec.sha
+
+# Terrascan (IaC misconfig) — tarball verified via checksums.txt; policies baked
+# in with `terrascan init` so the scan works offline.
+RUN set -eux; \
+    base="https://github.com/tenable/terrascan/releases/download/v${TERRASCAN_VERSION}"; \
+    curl -sSfL -o /tmp/terrascan.tgz "${base}/terrascan_${TERRASCAN_VERSION}_Linux_x86_64.tar.gz"; \
+    curl -sSfL -o /tmp/terrascan.sha "${base}/checksums.txt"; \
+    grep "terrascan_${TERRASCAN_VERSION}_Linux_x86_64.tar.gz" /tmp/terrascan.sha | awk '{print $1"  /tmp/terrascan.tgz"}' | sha256sum -c -; \
+    tar -xzf /tmp/terrascan.tgz -C /usr/local/bin terrascan; \
+    chmod +x /usr/local/bin/terrascan; \
+    rm -f /tmp/terrascan.tgz /tmp/terrascan.sha; \
+    terrascan init
 
 # Checkov in an isolated venv.
 RUN python3 -m venv /opt/checkov && \

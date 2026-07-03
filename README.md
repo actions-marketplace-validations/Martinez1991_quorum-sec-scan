@@ -263,6 +263,8 @@ suppressed finding is still reported as suppressed, never silently dropped.
 | `grype` | VULN | image, repo | aliases via `relatedVulnerabilities` |
 | `checkov` | MISCONFIG | repo, k8s | crosswalked to AVD |
 | `kics` | MISCONFIG | repo, k8s | crosswalked to AVD |
+| `terrascan` | MISCONFIG | repo, k8s | Tenable IaC policies (baked for offline) |
+| `tfsec` | MISCONFIG | repo, k8s | emits AVD ids → correlates with Trivy; deprecated upstream |
 | `dockle` | IMG_HARDENING | image | CIS-DI controls |
 | `kubescape` | K8S_POSTURE | k8s | control posture |
 | `polaris` | K8S_POSTURE | k8s | Fairwinds best-practices |
@@ -403,7 +405,7 @@ findings → consensus):
 | Engine | Verdict |
 |--------|---------|
 | Polaris, kube-score | ✅ **Added** (K8s posture) — enables multi-engine k8s alongside Kubescape |
-| Terrascan, tfsec | Planned (IaC MISCONFIG) — reinforce trivy/checkov/kics; tfsec is deprecated upstream (folded into Trivy) |
+| Terrascan, tfsec | ✅ **Added** (IaC MISCONFIG) — reinforce trivy/checkov/kics; tfsec emits AVD ids (correlates with Trivy) and is deprecated upstream |
 | Conftest, Regula | Planned (policy-as-code) — Conftest needs your Rego policies to emit findings |
 | Docker Scout | Deferred (image VULN) — Docker plugin + login for full features |
 | Clair | Deferred (image VULN) — client/server architecture is heavy to bundle |
