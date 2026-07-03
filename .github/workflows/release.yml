@@ -139,6 +139,24 @@ jobs:
           gh attestation verify "oci://${IMAGE}@${DIGEST}" \
             --repo "${GITHUB_REPOSITORY}"
 
+      - name: Generate image SBOM (syft)
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ steps.meta.outputs.image }}@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+
+      - name: Attest image SBOM
+        # First-class, verifiable SBOM attestation (gh attestation verify /
+        # cosign) in addition to the BuildKit sbom:true attestation above.
+        uses: actions/attest-sbom@v2
+        with:
+          subject-name: ${{ steps.meta.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+
       - name: Summary
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -173,6 +191,9 @@ jobs:
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3
+
+      - name: Install syft (for GoReleaser SBOMs)
+        uses: anchore/sbom-action/download-syft@v0
 
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6

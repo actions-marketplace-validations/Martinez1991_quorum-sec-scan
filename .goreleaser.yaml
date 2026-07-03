@@ -39,6 +39,12 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+# Generate an SPDX SBOM per archive (via syft, installed in the release job) so
+# each release ships a machine-readable bill of materials for the binaries.
+sboms:
+  - id: archives
+    artifacts: archive
+
 # Keyless cosign signature over the checksum file (covers every artifact, since
 # the checksum file pins their hashes). Requires cosign + id-token: write.
 signs:
