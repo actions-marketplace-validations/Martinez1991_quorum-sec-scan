@@ -179,6 +179,7 @@ quorum scan <target> \
   --crosswalk ./crosswalk \        # directory of rule→control mappings
   --cache ~/.cache/quorum/aliases.json \
   --metrics quorum.prom \          # write Prometheus text-format metrics (telemetry)
+  --log-format text|json \         # progress logs on stderr (json = one object per line)
   --timeout 5m \                   # per-scanner timeout
   --offline \                      # skip OSV alias lookups
   --quiet

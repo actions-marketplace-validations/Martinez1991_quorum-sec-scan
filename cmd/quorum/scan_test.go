@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/quorum-sec/quorum/internal/adapter"
 	"github.com/quorum-sec/quorum/internal/orchestrator"
 	"github.com/quorum-sec/quorum/internal/report"
 	"github.com/spf13/cobra"
@@ -20,6 +21,33 @@ func TestValidateTargetRef(t *testing.T) {
 		if err := validateTargetRef(bad); err == nil {
 			t.Errorf("validateTargetRef(%q) = nil, want error (argument injection)", bad)
 		}
+	}
+}
+
+func TestCheckTargetSize(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), make([]byte, 1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Under the (default) cap: ok.
+	if err := checkTargetSize(adapter.TargetRepo, dir); err != nil {
+		t.Fatalf("small dir should pass: %v", err)
+	}
+	// Tiny cap via env → exceeded.
+	t.Setenv("QUORUM_MAX_TARGET_BYTES", "10")
+	if err := checkTargetSize(adapter.TargetRepo, dir); err == nil {
+		t.Error("expected size-cap error")
+	}
+	// Disabled (0) → ok even with a tiny would-be cap.
+	t.Setenv("QUORUM_MAX_TARGET_BYTES", "0")
+	if err := checkTargetSize(adapter.TargetRepo, dir); err != nil {
+		t.Errorf("cap disabled should pass: %v", err)
+	}
+	// Image targets are skipped (no local tree).
+	t.Setenv("QUORUM_MAX_TARGET_BYTES", "1")
+	if err := checkTargetSize(adapter.TargetImage, "some-image:tag"); err != nil {
+		t.Errorf("image target should be skipped: %v", err)
 	}
 }
 

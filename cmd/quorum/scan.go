@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +36,7 @@ type scanFlags struct {
 	crosswalk  string
 	cachePath  string
 	metrics    string
+	logFormat  string
 	timeout    time.Duration
 	offline    bool
 	quiet      bool
@@ -64,6 +68,7 @@ func newScanCmd() *cobra.Command {
 	fl.StringVar(&f.crosswalk, "crosswalk", "./crosswalk", "directory of crosswalk mapping files")
 	fl.StringVar(&f.cachePath, "cache", defaultCachePath(), "alias resolver cache file")
 	fl.StringVar(&f.metrics, "metrics", "", "write Prometheus text-format metrics to this file (telemetry)")
+	fl.StringVar(&f.logFormat, "log-format", "text", "progress log format: text|json")
 	fl.DurationVar(&f.timeout, "timeout", 5*time.Minute, "per-scanner timeout")
 	fl.BoolVar(&f.offline, "offline", false, "disable OSV alias lookups (use scanner-local aliases + cache only)")
 	fl.BoolVarP(&f.quiet, "quiet", "q", false, "suppress progress logs on stderr")
@@ -76,6 +81,12 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	}
 	tt, err := resolveTargetType(f.targetType, target)
 	if err != nil {
+		return err
+	}
+	if f.logFormat != "text" && f.logFormat != "json" {
+		return fmt.Errorf("invalid --log-format %q (want text|json)", f.logFormat)
+	}
+	if err := checkTargetSize(tt, target); err != nil {
 		return err
 	}
 
@@ -126,9 +137,20 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	correlator := correlate.New(alias.New(store, osv), cw)
 
 	logf := func(format string, args ...any) {
-		if !f.quiet {
-			fmt.Fprintf(os.Stderr, "[quorum] "+format+"\n", args...)
+		if f.quiet {
+			return
 		}
+		msg := fmt.Sprintf(format, args...)
+		if f.logFormat == "json" {
+			b, _ := json.Marshal(struct {
+				TS    string `json:"ts"`
+				Level string `json:"level"`
+				Msg   string `json:"msg"`
+			}{time.Now().UTC().Format(time.RFC3339), "info", msg})
+			fmt.Fprintln(os.Stderr, string(b))
+			return
+		}
+		fmt.Fprintf(os.Stderr, "[quorum] %s\n", msg)
 	}
 	logf("target=%s type=%s crosswalk=%d rules (%s) offline=%v", target, tt, cw.Len(), cwDir, f.offline)
 
@@ -270,6 +292,56 @@ func resolveCrosswalkDir(dir string, changed bool) string {
 func isDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+// defaultMaxTargetBytes bounds the on-disk size of a repo/k8s target. It is a
+// coarse guard against pointing quorum at a pathologically large tree (R5); it
+// is far above any real repository. Override/disable with QUORUM_MAX_TARGET_BYTES
+// (bytes; 0 disables).
+const defaultMaxTargetBytes = 20 << 30 // 20 GiB
+
+// checkTargetSize aborts early if a filesystem target exceeds the size cap. The
+// walk stops as soon as the cap is crossed, so normal repos pay only a light
+// stat pass. Image targets (no local tree) are skipped.
+func checkTargetSize(tt adapter.TargetType, target string) error {
+	if tt == adapter.TargetImage {
+		return nil
+	}
+	max := int64(defaultMaxTargetBytes)
+	if v := strings.TrimSpace(os.Getenv("QUORUM_MAX_TARGET_BYTES")); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid QUORUM_MAX_TARGET_BYTES %q", v)
+		}
+		max = n
+	}
+	if max <= 0 {
+		return nil // disabled
+	}
+	info, err := os.Stat(target)
+	if err != nil || !info.IsDir() {
+		return nil // not a local dir (or unreadable) — let the scanner handle it
+	}
+	var total int64
+	stop := fmt.Errorf("cap exceeded")
+	err = filepath.WalkDir(target, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil // skip unreadable entries
+		}
+		if d.Type().IsRegular() {
+			if fi, e := d.Info(); e == nil {
+				total += fi.Size()
+				if total > max {
+					return stop
+				}
+			}
+		}
+		return nil
+	})
+	if err == stop {
+		return fmt.Errorf("target %q exceeds the %d-byte size cap (raise or disable with QUORUM_MAX_TARGET_BYTES)", target, max)
+	}
+	return nil
 }
 
 // validateTargetRef rejects a target that a downstream scanner could parse as a
