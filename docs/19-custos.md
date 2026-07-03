@@ -1,9 +1,9 @@
 # Custos
 
-> Documento de referência de **custos** do **Quorum** (`quorum-sec-scan`), v0.2.3.
-> Escrito em pt-BR, padrão enterprise. Todos os valores monetários neste documento são
-> **estimativas** baseadas em premissas explícitas (ver [Premissas](#premissas)), não em
-> faturas reais. Verifique sempre o preço vigente do provedor.
+> Documento de referência de **custos** do **Quorum** (`quorum-sec-scan`), v0.7.4.
+> Revisão: 2026-07-04. Escrito em pt-BR, padrão enterprise. Todos os valores monetários neste
+> documento são **estimativas** baseadas em premissas explícitas (ver [Premissas](#premissas)),
+> não em faturas reais. Verifique sempre o preço vigente do provedor.
 
 O Quorum é uma ferramenta **CLI/Docker** de _consensus security scanning_. A consequência mais
 importante para custos é arquitetural: **o Quorum não opera infraestrutura de runtime própria**.
@@ -18,6 +18,12 @@ monitoramento (N/A hoje), licenciamento (OSS do Quorum e dos scanners), equipe, 
 manutenção e escalabilidade. Componentes clássicos de custo de runtime (cloud, banco, APM) são
 declarados **N/A** com justificativa, em consonância com
 [10-infraestrutura.md](10-infraestrutura.md) e [14-observabilidade.md](14-observabilidade.md).
+
+> **Mudança de escala desde a v0.2.3.** O Quorum saltou de **6 para 12 scanners** empacotados
+> (trivy, grype, checkov, kics, dockle, kubescape, polaris, kube-score, terrascan, tfsec, regula
+> e conftest). O efeito de custo é concentrado: a imagem **`:full` ficou maior** (mais binários +
+> grype DB pré-cacheado) e há **mais dívida de manutenção recorrente** (mais pins e parsers). As
+> premissas estruturais (CI efêmero, GHCR, sem runtime hospedado) **permanecem inalteradas**.
 
 ---
 
@@ -47,12 +53,12 @@ flowchart LR
 | **Build / CI** | Projeto Quorum | Variável (por push/PR/release) | Baixa–média |
 | **Distribuição (storage)** | Projeto Quorum | Recorrente (armazenamento) | Baixa |
 | **Equipe / manutenção** | Projeto Quorum | Recorrente (tempo humano) | **Dominante** |
-| **Licenciamento** | — | **US$ 0** (tudo OSS permissivo) | Zero monetário |
+| **Licenciamento** | — | **US$ 0** (tudo Apache-2.0) | Zero monetário |
 | **Monitoramento de runtime** | — | **N/A** (sem serviço hospedado) | Zero |
 | **Runtime da varredura** | **Consumidor** | Variável (CI dele) | Fora do escopo do projeto |
 
 > Conclusão antecipada: o maior custo do Quorum **não é dinheiro de infra, é tempo de
-> engenharia** (manutenção dos adapters, supply chain e acompanhamento de versões de scanner).
+> engenharia** (manutenção dos 12 adapters, supply chain e acompanhamento de versões de scanner).
 
 ---
 
@@ -65,9 +71,9 @@ para o projeto** porque não existe.
 |---|---|---|
 | Compute de cloud (VM/serverless) | **N/A — US$ 0** | Sem serviço hospedado; binário/imagem roda no ambiente do consumidor. |
 | Kubernetes de runtime | **N/A — US$ 0** | Quorum é processo CLI de vida curta; ele _escaneia_ K8s, não _roda_ em K8s como produto. |
-| Banco de dados relacional | **N/A — US$ 0** | Correlação/consenso em memória; único estado é cache local de aliases (`~/.cache/quorum/aliases.json`). |
+| Banco de dados relacional | **N/A — US$ 0** | Correlação/consenso em memória; único estado é cache local de aliases (`~/.cache/quorum/aliases.json`, perm `0600`). |
 | API REST / gateway / LB / CDN / WAF | **N/A — US$ 0** | Sem superfície HTTP exposta. |
-| APM / métricas / tracing hospedados | **N/A — US$ 0** | Sem serviço de longa duração; diagnóstico via `stderr` e status por scanner. |
+| APM / métricas / tracing hospedados | **N/A — US$ 0** | Sem serviço de longa duração; diagnóstico via `stderr`, status por scanner e, opcionalmente, arquivo Prometheus textfile local (`--metrics`, ver §4). |
 | Chave de assinatura (HSM/KMS) | **N/A — US$ 0** | cosign **keyless** (OIDC do GitHub); nada para armazenar/rotacionar. |
 | IA / LLM (API paga) | **N/A — US$ 0** | Não há IA no produto (ver [13-ia.md](13-ia.md)). |
 
@@ -90,31 +96,35 @@ Workflows reais do repositório:
 
 | Workflow | Gatilho | Jobs / passos | Duração estimada* |
 |---|---|---|---|
-| [`ci.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/ci.yml) | push em `main`, PRs | `go vet`, `go test -race`, build, smoke | ~3–6 min |
-| [`e2e.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/e2e.yml) | push/PR, dispatch | instala trivy+grype+checkov, `grype db update`, scans de consenso (IaC + SCA) | ~6–12 min |
-| [`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml) | tag semver `vX.Y.Z`, dispatch | matrix `full`/`slim` (Buildx+QEMU, cosign, SLSA) + GoReleaser (binários) | ~15–30 min |
+| [`ci.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/ci.yml) | push em `main`, PRs | `go vet`, `go test -race` (cobertura), build, smoke | ~3–6 min |
+| [`e2e.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/e2e.yml) | push/PR, dispatch | instala scanners, `grype db update`, scans de consenso (IaC + K8s + SCA) | ~8–15 min |
+| [`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml) | tag semver `vX.Y.Z`, dispatch | matrix `full`/`slim` (Buildx+QEMU, cosign keyless, SLSA build-provenance, SBOM SPDX atestado) + GoReleaser (binários) | ~18–35 min |
+| [`docs.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/docs.yml) | push em docs (com `paths`) | build MkDocs Material + publish GitHub Pages | ~2–4 min |
+| [`tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml) | após release semver | avança a tag móvel `v0` | <1 min |
 
 \* Estimativas de ordem de grandeza em runner `ubuntu-latest`. O `e2e.yml` e o `release.yml`
-são mais caros porque baixam scanners, atualizam o grype DB e fazem build multi-arch com QEMU
-(emulação arm64 é notoriamente lenta na `:slim`).
+são mais caros porque baixam/verificam scanners, atualizam o grype DB e fazem build multi-arch
+com QEMU (emulação arm64 é notoriamente lenta na `:slim`). Com **12 scanners** (antes 6), o
+`e2e.yml` cresceu: instala/verifica mais binários por checksum e roda mais motores por varredura.
 
 **Modelo de consumo mensal (estimativa, runner Linux):**
 
 | Atividade | Eventos/mês (est.) | Min/evento (est.) | Min/mês (est.) |
 |---|---:|---:|---:|
 | CI em PRs/pushes | 60 | 5 | 300 |
-| E2E (consenso) | 40 | 9 | 360 |
-| Release (tags semver) | 2 | 25 | 50 |
-| **Total** | — | — | **~710 min/mês** |
+| E2E (consenso, 12 scanners) | 40 | 11 | 440 |
+| Release (tags semver + tag-major) | 2 | 28 | 56 |
+| Docs (MkDocs, docs-only) | 20 | 3 | 60 |
+| **Total** | — | — | **~856 min/mês** |
 
 **Custo dos minutos (apenas se privado/excedente):**
 
 | Cenário | Minutos/mês | Preço unit. Linux (est.) | Custo USD/mês (est.) | Custo BRL/mês (est.) |
 |---|---:|---:|---:|---:|
-| **OSS (repo público)** | ~710 | **US$ 0** (cota gratuita) | **US$ 0** | **R$ 0** |
-| Privado, dentro da cota incluída | ~710 | coberto pelo plano | ~US$ 0 | ~R$ 0 |
-| Privado, excedente (overage) | ~710 | ~US$ 0,008/min | ~US$ 5,7 | ~R$ 31 |
-| Privado, time ativo (3× volume) | ~2.130 | ~US$ 0,008/min | ~US$ 17 | ~R$ 94 |
+| **OSS (repo público)** | ~856 | **US$ 0** (cota gratuita) | **US$ 0** | **R$ 0** |
+| Privado, dentro da cota incluída | ~856 | coberto pelo plano | ~US$ 0 | ~R$ 0 |
+| Privado, excedente (overage) | ~856 | ~US$ 0,008/min | ~US$ 6,8 | ~R$ 38 |
+| Privado, time ativo (3× volume) | ~2.570 | ~US$ 0,008/min | ~US$ 21 | ~R$ 113 |
 
 > Câmbio assumido: **US$ 1 ≈ R$ 5,50** (ver Premissas). Preço por minuto Linux ~US$ 0,008 é o
 > preço de _overage_ típico do GitHub Actions; runners maiores/macOS/Windows custam múltiplos
@@ -126,6 +136,8 @@ são mais caros porque baixam scanners, atualizam o grype DB e fazem build multi
 - [x] **Cache** do build Docker (`cache-from/cache-to: type=gha`) já configurado no `release.yml`.
 - [x] **Cache** de módulos Go (`actions/setup-go ... cache: true`) já no `ci.yml`/`e2e.yml`.
 - [x] grype DB **pré-cacheado** na imagem `:full` evita `db update` em runtime do consumidor.
+- [x] Scanners empacotados **verificados por checksum/digest** (evita re-download em cada job de release).
+- [x] `docs.yml` restrito por `paths` (não gasta minutos em mudanças não-docs).
 - [ ] Restringir `e2e.yml` em PRs de docs-only via `paths-ignore` (gap — ver §9).
 - [ ] Evitar build arm64 por QEMU quando possível (lento/caro) — considerar runner arm nativo.
 
@@ -134,26 +146,32 @@ são mais caros porque baixam scanners, atualizam o grype DB e fazem build multi
 | Artefato | Onde | Tamanho est.* | Observação |
 |---|---|---:|---|
 | Imagem `:slim` (amd64+arm64) | GHCR | ~30–60 MB/arch | Só o binário + ca-certificates + crosswalks |
-| Imagem `:full` (amd64) | GHCR | **~1–2 GB** | Todos os scanners + grype DB pré-cacheado |
-| Binários nativos (6 alvos) | GitHub Releases | ~10–20 MB cada | linux/darwin/windows × amd64/arm64 |
-| Assinaturas/atestações | GHCR/Releases | KB | cosign `.sig`/`.pem`, SLSA, SBOM |
+| Imagem `:full` (amd64) | GHCR | **~2–3 GB** | **12 scanners** + Python/Checkov venv + grype DB pré-cacheado |
+| Binários nativos (6 alvos) | GitHub Releases | ~10–20 MB cada | linux/darwin/windows × amd64/arm64 (GoReleaser) |
+| SBOMs por binário (`*.sbom.json`) | GitHub Releases | KB–MB | SPDX gerado pelo GoReleaser/syft |
+| Assinaturas/atestações | GHCR/Releases | KB | cosign `.sig`/`.pem`, SLSA build-provenance, attest-sbom |
 
-\* Estimativas qualitativas derivadas do conteúdo dos Dockerfiles; **não medidas** no repo.
+\* Estimativas qualitativas derivadas do conteúdo dos Dockerfiles; **não medidas** no repo. A
+`:full` cresceu de ~1–2 GB (6 scanners, v0.2.3) para ~2–3 GB porque agora empacota **12 motores**
+(inclui terrascan com políticas via `terrascan init`, regula, conftest, polaris, kube-score,
+tfsec) além do runtime Python do Checkov.
 
 A `:full` domina o storage. Cada release acrescenta uma nova tag versionada; sem política de
-retenção, o histórico cresce linearmente.
+retenção, o histórico cresce linearmente — e cada tag agora é maior.
 
 | Cenário | Storage acumulado est. (12 meses) | Custo USD/mês (est.) | Custo BRL/mês (est.) |
 |---|---:|---:|---:|
 | **OSS (repo público)** | dezenas de GB | **US$ 0** (incluído) | **R$ 0** |
-| Privado, sem GC de tags antigas | ~30–50 GB | ~US$ 5–15 | ~R$ 27–82 |
-| Privado, com GC (manter N últimas) | ~5–10 GB | ~US$ 1–3 | ~R$ 5–17 |
+| Privado, sem GC de tags antigas | ~50–90 GB | ~US$ 8–22 | ~R$ 44–121 |
+| Privado, com GC (manter N últimas) | ~8–15 GB | ~US$ 2–4 | ~R$ 11–22 |
 
 **Alavancas:**
 
 - [ ] Política de **retenção/limpeza de versões antigas** no GHCR (gap — ver §9).
 - [x] Pin por `@sha256` recomendado ao consumidor reduz dependência de muitas tags móveis.
-- [ ] Considerar publicar `:full` **apenas** em releases (não em cada commit) — já é o caso.
+- [x] A tag móvel `v0` (avançada por `tag-major.yml`) dá um alvo estável sem multiplicar tags.
+- [x] Publicar `:full` **apenas** em releases (não em cada commit) — já é o caso.
+- [x] Manter `:slim` como caminho **BYO-scanners** para quem não quer o peso da `:full`.
 
 ---
 
@@ -164,15 +182,16 @@ Não há **custo de monitoramento de runtime** porque não há runtime hospedado
 
 | Item | Custo | Natureza |
 |---|---|---|
-| Logs em `stderr` + status por scanner (`ran/skipped/unavailable/error/timeout`) | **US$ 0** | Embutido; consumido pelo CI do usuário |
+| Logs em `stderr` + status por scanner (`ran/skipped/unavailable/error/timeout`) | **US$ 0** | Embutido; consumido pelo CI do usuário. `--log-format text\|json` para ingestão estruturada. |
 | Relatório SARIF/JSON/XML como artefato | **US$ 0** | Gerado localmente |
-| APM/Datadog/Grafana/Prometheus hospedados | **N/A** | Sem serviço de longa duração |
+| Métricas Prometheus (`--metrics <arquivo>`) | **US$ 0** | Textfile local; o consumidor decide se coleta via node-exporter/pushgateway (custo dele, não do Quorum) |
+| APM/Datadog/Grafana/Prometheus hospedados | **N/A** | Sem serviço de longa duração no lado do projeto |
 
 ### Proposta futura (NÃO implementada)
 
 Caso surja o **módulo runtime separado** mencionado em DESIGN §13 (Falco/Tetragon/OpenSCAP como
 _produto à parte_), aí sim haveria custo de observabilidade contínua (coleta de stream, storage
-de eventos, dashboards). **Fora do escopo do Quorum v0.2.x.**
+de eventos, dashboards). **Fora do escopo do Quorum v0.7.x.**
 
 ---
 
@@ -193,30 +212,43 @@ patente explícita (cláusula 3). Custo monetário de licenciamento do Quorum: *
 
 O Quorum orquestra scanners OSS de terceiros. Cada um tem **sua própria licença**; o Quorum os
 **invoca como processos externos** (via `os/exec`, ver [`internal/adapter/adapter.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/adapter.go)) e
-os **empacota** na imagem `:full`. As licenças abaixo são **estimativas baseadas no
-conhecimento público de cada projeto** e **devem ser confirmadas** no upstream antes de
-qualquer redistribuição comercial (ver gaps).
+os **empacota** na imagem `:full`. As licenças abaixo estão **confirmadas** e documentadas em
+[`THIRD_PARTY_NOTICES.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/THIRD_PARTY_NOTICES.md):
+nas versões pinadas em [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full),
+**todos os 12 scanners são Apache-2.0**.
 
-| Scanner | Projeto/origem | Licença típica (estimativa) | Custo | Distribuído na `:full`? |
+| Scanner | Projeto/origem | Licença | Custo | Distribuído na `:full`? |
 |---|---|---|---|---|
-| **Trivy** | Aqua Security | Apache-2.0 | US$ 0 | Sim (imagem pinada por `@sha256`) |
-| **Grype** | Anchore | Apache-2.0 | US$ 0 | Sim (instalador oficial) |
-| **Syft** (suporte ao Grype) | Anchore | Apache-2.0 | US$ 0 | Sim |
-| **Checkov** | Prisma Cloud / Bridgecrew | Apache-2.0 | US$ 0 | Sim (`pip install`) |
-| **KICS** | Checkmarx | Apache-2.0 | US$ 0 | Sim (imagem pinada por `@sha256`) |
-| **Dockle** | Goodwith (comunidade) | Apache-2.0 (confirmar) | US$ 0 | Sim (tarball + checksum) |
-| **Kubescape** | ARMO / CNCF | Apache-2.0 | US$ 0 | Sim |
+| **Trivy** | aquasecurity/trivy | Apache-2.0 | US$ 0 | Sim (imagem pinada por `@sha256`) |
+| **Grype** | anchore/grype | Apache-2.0 | US$ 0 | Sim (instalador oficial, checksum) |
+| **Syft** (suporte ao Grype) | anchore/syft | Apache-2.0 | US$ 0 | Sim (instalador oficial, checksum) |
+| **Checkov** | bridgecrewio/checkov (Prisma) | Apache-2.0 | US$ 0 | Sim (`pip install` em venv isolado) |
+| **KICS** | Checkmarx/kics | Apache-2.0 | US$ 0 | Sim (imagem pinada por `@sha256`) |
+| **Dockle** | goodwithtech/dockle | Apache-2.0 | US$ 0 | Sim (tarball + checksum) |
+| **Kubescape** | kubescape/kubescape (CNCF) | Apache-2.0 | US$ 0 | Sim (binário pinado por SHA256) |
+| **Polaris** | FairwindsOps/polaris | Apache-2.0 | US$ 0 | Sim (tarball + checksum) |
+| **kube-score** | zegl/kube-score | Apache-2.0 | US$ 0 | Sim (tarball + checksum) |
+| **tfsec** | aquasecurity/tfsec | Apache-2.0 | US$ 0 | Sim (binário + checksum; emite AVD, correlaciona com Trivy) |
+| **Terrascan** | tenable/terrascan | Apache-2.0 | US$ 0 | Sim (tarball + checksum; `terrascan init` offline) |
+| **Regula** | fugue/regula | Apache-2.0 | US$ 0 | Sim (tarball + checksum) |
+| **Conftest** | open-policy-agent/conftest | Apache-2.0 | US$ 0 | Sim (tarball + checksum; roda SEU Rego de `./policy`) |
+
+> A imagem também inclui pacotes-base do **Alpine Linux** e, para o Checkov, um runtime **Python**
+> com a árvore de dependências do Checkov (várias licenças OSI). A lista de materiais autoritativa
+> é o **SBOM SPDX** de cada release — **atestado** para a imagem (`actions/attest-sbom`; verifique
+> com `gh attestation verify`) e publicado por-binário (`*.sbom.json`). A tabela acima é o resumo
+> humano dos scanners de topo.
 
 > Pontos de atenção de licenciamento (não monetários, mas de conformidade):
-> - **Bases de dados de vulnerabilidade** (ex.: grype DB, feeds) podem ter **termos próprios**
->   distintos do código do scanner. A `:full` congela o grype DB no build — confirmar os termos
->   de redistribuição do DB. _Gap conhecido._
+> - **Bases de dados de vulnerabilidade** (ex.: grype DB) podem ter **termos próprios** distintos
+>   do código do scanner. A `:full` congela o grype DB no build (com `GRYPE_DB_VALIDATE_AGE=false`,
+>   sem expiração) — confirmar os termos de redistribuição do DB. _Gap conhecido._
 > - **Marcas/trademarks**: Apache-2.0 (cláusula 6) não concede direito sobre nomes/marcas dos
 >   scanners. Empacotá-los não autoriza uso da marca para promover o Quorum.
-> - Redistribuir binários de terceiros na imagem pode exigir **incluir os avisos de
->   licença/NOTICE** de cada scanner. _Gap conhecido (ver §9)._
+> - Os avisos de licença/atribuição já estão consolidados em **`THIRD_PARTY_NOTICES.md`** — antes
+>   um _gap_, agora **fechado**.
 
-Custo **monetário** total de licenciamento (Quorum + scanners): **US$ 0**. O custo aqui é de
+Custo **monetário** total de licenciamento (Quorum + 12 scanners): **US$ 0**. O custo aqui é de
 **conformidade/atribuição**, não financeiro.
 
 ---
@@ -229,10 +261,10 @@ geografia e senioridade — tratar como **ordem de grandeza**, não cotação.
 
 | Perfil | Responsabilidade no Quorum | Faixa USD/ano (est.) | Faixa BRL/mês (est.) |
 |---|---|---|---|
-| **Eng. Go / Plataforma (sênior)** | Core (orchestrator, correlate, consensus, model), novos adapters | US$ 120k–200k | R$ 18k–40k |
-| **Eng. Segurança / AppSec** | Crosswalk (AVD/CIS), severidade, validação de consenso, threat model | US$ 110k–180k | R$ 16k–35k |
-| **Eng. DevOps / Supply chain** | CI/CD, cosign/SLSA, GHCR, GoReleaser, hardening de imagem | US$ 110k–180k | R$ 16k–35k |
-| **Tech writer / DevRel** (parcial) | Docs (este conjunto), README, exemplos, adoção | US$ 80k–130k | R$ 10k–22k |
+| **Eng. Go / Plataforma (sênior)** | Core (orchestrator, correlate, consensus, model), 12 adapters | US$ 120k–200k | R$ 18k–40k |
+| **Eng. Segurança / AppSec** | Crosswalk (AVD/CIS + hub C-#### do kubescape para K8s), severidade, validação de consenso, threat model | US$ 110k–180k | R$ 16k–35k |
+| **Eng. DevOps / Supply chain** | CI/CD, cosign/SLSA, SBOM atestado, GHCR, GoReleaser, hardening de imagem | US$ 110k–180k | R$ 16k–35k |
+| **Tech writer / DevRel** (parcial) | Docs (este conjunto, publicado em GitHub Pages), README, exemplos, adoção | US$ 80k–130k | R$ 10k–22k |
 | **Maintainer/PM** (parcial) | Triagem de issues/PR, releases, roadmap | US$ 100k–160k | R$ 14k–28k |
 
 > Conversões BRL são aproximadas e assumem _fully-loaded_ ÷ 12 a câmbio R$ 5,50; encargos e
@@ -248,35 +280,36 @@ geografia e senioridade — tratar como **ordem de grandeza**, não cotação.
 
 > No cenário **solo OSS**, o custo financeiro real costuma ser **próximo de zero** (trabalho
 > voluntário + cotas gratuitas do GitHub para OSS). O custo verdadeiro é **risco de bus factor**
-> e velocidade limitada de manutenção.
+> e velocidade limitada de manutenção — agravado com **12 scanners** para acompanhar.
 
 ---
 
 ## 7. Operação e manutenção (recorrente)
 
 Mesmo sem runtime hospedado, há **manutenção contínua** — e é onde mora o custo real do projeto.
+Com o dobro de scanners, esta é a linha que mais cresceu desde a v0.2.3.
 
 | Atividade recorrente | Frequência (est.) | Esforço (est.) | Por quê |
 |---|---|---|---|
-| **Bump de versões de scanner** (`Dockerfile.full` ARGs) | mensal/trimestral | 0,5–2 dias | Scanners lançam rápido; pins ficam obsoletos |
-| **Rebuild da imagem `:full`** (grype DB congelado) | por release / quando DB envelhece | automatizado + revisão | DB congela no build; sem rebuild, fica velho |
-| **Acompanhar mudanças de output dos scanners** | a cada major do scanner | 1–5 dias | Parsers/adapters quebram se o JSON muda |
-| **Manutenção dos contract tests** (fixtures em `internal/adapter/testdata`) | junto com bumps | horas | Garantir parsing fiel ao modelo canônico |
-| **Crosswalk** (regra→controle AVD/CIS) | conforme novas regras | horas–dias | Mapear novas regras de scanner |
+| **Bump de versões de scanner** (`Dockerfile.full` ARGs, 12 pins) | mensal/trimestral | 1–3 dias | Scanners lançam rápido; pins ficam obsoletos; kubescape/tfsec/terrascan/regula/conftest exigem re-resolver checksum |
+| **Rebuild da imagem `:full`** (grype DB congelado) | por release / quando DB envelhece | automatizado + revisão | DB congela no build (`GRYPE_DB_VALIDATE_AGE=false`); sem rebuild, fica velho |
+| **Acompanhar mudanças de output dos scanners** | a cada major do scanner | 1–5 dias | Parsers/adapters quebram se o JSON muda (12 parsers agora) |
+| **Manutenção dos contract tests** (fixtures em `internal/adapter/testdata`) | junto com bumps | horas | Garantir parsing fiel ao modelo canônico; cobertura no CI |
+| **Crosswalk** (regra→controle AVD/CIS e hub C-#### do kubescape) | conforme novas regras | horas–dias | Mapear novas regras; consenso IaC (aws/azure/gcp) e K8s |
 | **Triagem de issues/PR + release** | contínua | variável | Saúde do projeto OSS |
-| **Hardening de supply chain** (pins por digest, base image) | trimestral | horas | Fechar gaps de §6.2 da infra |
+| **Hardening de supply chain** (pins por digest, base image, SLSA/SBOM) | trimestral | horas | Manter atestações e bases pinadas por `@sha256` |
 | **Renovação de dependências Go** (Dependabot/manual) | mensal | horas | Segurança/atualidade |
 
 **Custo de manutenção monetizado (estimativa, sobre o tempo de equipe):**
 
 | Cenário | Esforço de manutenção/mês (est.) | Custo mensal USD (est.) | Custo mensal BRL (est.) |
 |---|---:|---:|---:|
-| **Solo OSS** | 2–6 dias (voluntário) | US$ 0 (ou custo de oportunidade) | R$ 0 |
-| **Time enxuto** | ~0,5 FTE alocado | ~US$ 7k–12k | ~R$ 38k–66k |
-| **Time dedicado** | ~1 FTE alocado | ~US$ 14k–20k | ~R$ 77k–110k |
+| **Solo OSS** | 3–8 dias (voluntário) | US$ 0 (ou custo de oportunidade) | R$ 0 |
+| **Time enxuto** | ~0,5–0,7 FTE alocado | ~US$ 8k–14k | ~R$ 44k–77k |
+| **Time dedicado** | ~1–1,3 FTE alocado | ~US$ 15k–22k | ~R$ 82k–121k |
 
 > Custo de infra recorrente (Actions + storage) é **marginal** perto do custo de tempo: mesmo
-> no pior caso privado estimado (§3), some ~US$ 20–30/mês — uma fração de um único dia de
+> no pior caso privado estimado (§3), some ~US$ 25–45/mês — uma fração de um único dia de
 > engenharia.
 
 ---
@@ -289,13 +322,14 @@ confundi-los.
 ### 8.1 Escalar o **produto** (mais adapters, mais cobertura)
 
 Adicionar um scanner = adicionar um `Adapter` (ver `internal/adapter/`); **nada no core muda**.
-O custo é **linear e previsível**, dominado por engenharia, não por infra.
+O custo é **linear e previsível**, dominado por engenharia, não por infra. A passagem de 6 para
+12 scanners é a materialização exata deste vetor.
 
 ```mermaid
 flowchart LR
     A["Novo scanner desejado"] --> B["Escrever adapter<br/>(Name/Version/Supports/Capabilities/Run + parser)"]
     B --> C["Contract test + fixtures<br/>(internal/adapter/testdata)"]
-    C --> D["Crosswalk de regras<br/>(se MISCONFIG)"]
+    C --> D["Crosswalk de regras<br/>(se MISCONFIG/K8S_POSTURE)"]
     D --> E["Empacotar na :full<br/>(ARG de versão, pin/checksum)"]
     E --> F["Custo recorrente:<br/>manter o pin + parser"]
 ```
@@ -304,20 +338,21 @@ flowchart LR
 |---|---|---|
 | Implementar adapter + parser | 2–5 dias-eng | — |
 | Contract test + fixtures | 0,5–1 dia-eng | manutenção a cada major do scanner |
-| Crosswalk (se misconfig) | 0,5–2 dias-eng | atualizar conforme novas regras |
+| Crosswalk (se misconfig/K8s posture) | 0,5–2 dias-eng | atualizar conforme novas regras |
 | Empacotar na `:full` (ARG/pin/checksum) | horas | +tamanho da imagem; +tempo de build; +bump recorrente |
 | Aumento do tempo de varredura do consumidor | — | scanners rodam em paralelo (goroutines), mas competem por CPU/RAM/IO |
 
 > Cada novo scanner empacotado **aumenta o tamanho da `:full`** (mais storage, mais tempo de
 > pull pelo consumidor) e **adiciona uma dívida de manutenção recorrente** (mais um pin, mais um
-> parser para acompanhar). Esse é o custo de longo prazo mais subestimado.
+> parser para acompanhar). Com 12 motores, esse é o custo de longo prazo mais subestimado — e o
+> que mais pesou na v0.7.x.
 
 ### 8.2 Escalar o **build/CI** (mais commits, mais releases)
 
 | Driver de crescimento | Efeito no custo | Mitigação |
 |---|---|---|
 | Mais PRs/commits | mais minutos de CI/E2E | `paths-ignore`, cache (já em uso) |
-| Mais releases | mais builds `:full` (lentos) + mais tags no GHCR | retenção/GC; release menos frequente |
+| Mais releases | mais builds `:full` (lentos, ~2–3 GB) + mais tags no GHCR | retenção/GC; release menos frequente |
 | Build arm64 via QEMU | minutos caros (emulação) | runner arm nativo (futuro) |
 | Mais scanners na `:full` | build mais longo + imagem maior | manter `:slim` como caminho BYO-scanners |
 
@@ -331,7 +366,8 @@ flowchart LR
 
 > Propriedade-chave do modelo CLI: **a adoção escala sem custo de runtime para o projeto**. Mais
 > usuários não aumentam a conta de cloud do Quorum (não há cloud); aumentam apenas a carga de
-> **suporte/manutenção** (tempo humano).
+> **suporte/manutenção** (tempo humano). A GitHub Action (`action.yml`, composite) e a tag móvel
+> `v0` reduzem o atrito de adoção sem transferir custo de runtime ao projeto.
 
 ---
 
@@ -339,10 +375,10 @@ flowchart LR
 
 | Categoria | Solo OSS (est.) | Time enxuto (est.) | Time dedicado (est.) |
 |---|---|---|---|
-| Build/CI (Actions) | US$ 0 (público) | ~US$ 0–17/mês | ~US$ 17–50/mês |
-| Storage (GHCR/Releases) | US$ 0 (público) | ~US$ 0–15/mês | ~US$ 5–15/mês |
+| Build/CI (Actions) | US$ 0 (público) | ~US$ 0–21/mês | ~US$ 21–60/mês |
+| Storage (GHCR/Releases) | US$ 0 (público) | ~US$ 0–22/mês | ~US$ 8–22/mês |
 | Monitoramento runtime | N/A (US$ 0) | N/A | N/A |
-| Licenciamento (Quorum + scanners) | US$ 0 | US$ 0 | US$ 0 |
+| Licenciamento (Quorum + 12 scanners) | US$ 0 | US$ 0 | US$ 0 |
 | Equipe + manutenção | US$ 0 (voluntário) | ~US$ 350k–500k/ano | ~US$ 650k–950k/ano |
 | **Custo total dominante** | **tempo voluntário** | **folha de pagamento** | **folha de pagamento** |
 
@@ -356,16 +392,17 @@ pie showData
     "Runtime hospedado" : 0
 ```
 
-> Mensagem central: **>95% do custo é equipe/tempo**. Infra de build/distribuição é marginal;
-> licenciamento e runtime hospedado são **zero**. Otimizar custo = otimizar **eficiência de
-> manutenção** (automatizar bumps, manter contract tests verdes, reduzir dívida de adapters).
+> Mensagem central: **>95% do custo é equipe/tempo**. Infra de build/distribuição é marginal
+> (mesmo com a `:full` maior por 12 scanners); licenciamento e runtime hospedado são **zero**.
+> Otimizar custo = otimizar **eficiência de manutenção** (automatizar bumps dos 12 pins, manter
+> contract tests verdes, reduzir dívida de adapters).
 
 ### Checklist de governança de custos
 
-- [ ] Definir política de **retenção/GC** de tags no GHCR (controla storage).
+- [ ] Definir política de **retenção/GC** de tags no GHCR (controla storage; ainda mais relevante com `:full` de ~2–3 GB).
 - [ ] Adicionar `paths-ignore` para PRs docs-only no `e2e.yml`/`ci.yml` (corta minutos).
-- [ ] Automatizar **bump de versões de scanner** (ex.: Dependabot/Renovate p/ ARGs do Dockerfile).
-- [ ] Confirmar e **documentar as licenças/NOTICE** de cada scanner empacotado na `:full`.
+- [ ] Automatizar **bump das 12 versões de scanner** (ex.: Dependabot/Renovate p/ ARGs do Dockerfile) incl. re-resolver checksums.
+- [x] **Documentar as licenças/atribuições** de cada scanner empacotado na `:full` (`THIRD_PARTY_NOTICES.md` + SBOM SPDX atestado).
 - [ ] Confirmar **termos de redistribuição do grype DB** congelado na `:full`.
 - [ ] Avaliar runner **arm nativo** para evitar QEMU lento no build `:slim`.
 - [ ] Acompanhar consumo de minutos do Actions mensalmente (alertar antes de overage, se privado).
@@ -381,16 +418,18 @@ pie showData
   As faixas pagas modelam o caso **privado/excedente** apenas como referência.
 - **Preço de minuto do Actions (Linux)**: ~US$ 0,008/min (overage típico). O Quorum usa
   **apenas `ubuntu-latest`** (mais barato); macOS/Windows/runners grandes não são usados.
-- **Volume de eventos de CI** (PRs, E2E, releases por mês) e **durações de workflow** são
+- **Volume de eventos de CI** (PRs, E2E, releases, docs por mês) e **durações de workflow** são
   **estimativas de ordem de grandeza**, não medições — derivadas dos workflows reais
-  (`ci.yml`, `e2e.yml`, `release.yml`).
+  (`ci.yml`, `e2e.yml`, `release.yml`, `docs.yml`, `tag-major.yml`).
 - **Tamanhos de imagem/artefato** não estão medidos no repositório; são qualitativos, inferidos
-  do conteúdo dos Dockerfiles (`:full` empacota todos os scanners + grype DB; `:slim`, só o
-  binário). Ver [10-infraestrutura.md](10-infraestrutura.md) §3.
+  do conteúdo dos Dockerfiles (`:full` empacota **os 12 scanners** + Python/Checkov + grype DB;
+  `:slim`, só o binário). Ver [10-infraestrutura.md](10-infraestrutura.md) §3.
 - **Faixas salariais** são estimativas de mercado fully-loaded e variam fortemente por
   geografia/senioridade; tratar como ordem de grandeza.
-- **Licenças dos scanners** foram declaradas como _estimativas_ (Apache-2.0 na maioria) e
-  **devem ser confirmadas no upstream** antes de redistribuição comercial. A licença **do
-  Quorum** é confirmada como **Apache-2.0** via [`LICENSE`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/LICENSE).
+- **Licenças dos scanners**: **confirmadas como Apache-2.0** nas versões pinadas em
+  `Dockerfile.full`, conforme [`THIRD_PARTY_NOTICES.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/THIRD_PARTY_NOTICES.md).
+  A lista autoritativa e completa (incl. dependências transitivas e runtime Python do Checkov) é
+  o **SBOM SPDX atestado** de cada release. A licença **do Quorum** é confirmada como
+  **Apache-2.0** via [`LICENSE`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/LICENSE).
 - **Sem runtime hospedado**: o produto roda no CI/estação do consumidor; custos de operação de
   varredura são do **consumidor**, fora do escopo do orçamento do projeto.

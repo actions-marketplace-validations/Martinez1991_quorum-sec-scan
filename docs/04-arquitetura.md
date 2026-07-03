@@ -1,7 +1,8 @@
 # Arquitetura
 
-Este documento descreve a arquitetura do **Quorum** (v0.2.3), uma ferramenta CLI/Docker de *consensus security scanning*. O Quorum não é um scanner: ele orquestra um pool de scanners OSS (trivy, grype, checkov, kics, dockle, kubescape), normaliza toda a saída para um modelo canônico (`model.Finding`), resolve aliases de vulnerabilidade, correlaciona findings equivalentes por uma chave determinística, calcula um score de confiança (consenso) e emite um relatório unificado (SARIF/JSON/XML). O estilo arquitetural escolhido é um **Modular Monolith** (binário Go único) organizado segundo **Ports & Adapters** (hexagonal) e estruturado como um **Pipeline** determinístico. Este documento justifica essas escolhas, mapeia as camadas para os pacotes reais do repositório e descreve o fluxo de execução com diagramas de componentes e de sequência.
+Este documento descreve a arquitetura do **Quorum** (v0.7.4), uma ferramenta CLI/Docker de *consensus security scanning*. O Quorum não é um scanner: ele orquestra um pool de **12 scanners OSS** (trivy, grype, checkov, kics, dockle, kubescape, polaris, kube-score, terrascan, tfsec, regula, conftest), normaliza toda a saída para um modelo canônico (`model.Finding`), resolve aliases de vulnerabilidade, correlaciona findings equivalentes por uma chave determinística, calcula um score de confiança (consenso) e emite um relatório unificado (SARIF/JSON/XML). O estilo arquitetural escolhido é um **Modular Monolith** (binário Go único) organizado segundo **Ports & Adapters** (hexagonal) e estruturado como um **Pipeline** determinístico. Este documento justifica essas escolhas, mapeia as camadas para os pacotes reais do repositório e descreve o fluxo de execução com diagramas de componentes e de sequência.
 
+> Revisão: **2026-07-04** · versão do produto **v0.7.4**.
 > Documentos relacionados: [Visão geral](01-visao-geral.md) · [Modelo de dados / Design](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) · [CLI e flags](06-interfaces-cli-e-formatos.md) · [Supply chain e distribuição](10-infraestrutura.md). Quando um link apontar para um arquivo ainda não escrito, trate-o como referência futura.
 
 ---
@@ -16,8 +17,9 @@ Este documento descreve a arquitetura do **Quorum** (v0.2.3), uma ferramenta CLI
 | Concorrência | Fan-out paralelo (goroutines), um por scanner, com timeout por scanner |
 | Estado | Sem estado persistente além de caches em disco (aliases, grype DB) |
 | Linguagem / runtime | Go 1.26, CLI com cobra |
+| Scanners integrados | **12** adapters (SCA, IaC/misconfig, policy-as-code, K8s posture, image hardening) |
 | Comandos | `scan <target>`, `list-scanners` |
-| Distribuição | Imagens Docker (`:full`, `:slim`) no GHCR + binários nativos via GoReleaser |
+| Distribuição | Imagens Docker `:full` (linux/amd64) e `:slim` (amd64+arm64) no GHCR + binários nativos via GoReleaser |
 | Princípio de design | *False split > false merge* — na dúvida, não una findings |
 
 ---
@@ -26,18 +28,18 @@ Este documento descreve a arquitetura do **Quorum** (v0.2.3), uma ferramenta CLI
 
 ### 2.1 Modular Monolith (binário único)
 
-O Quorum compila para **um único executável Go** (`cmd/quorum`). Todos os módulos — orquestração, adapters, correlação, consenso, alias, crosswalk, filtro, relatório — vivem no mesmo processo e se comunicam por chamadas de função in-process, não por rede. A modularidade é garantida por **fronteiras de pacote** (`internal/*`) com responsabilidades únicas e dependências unidirecionais, não por separação em serviços.
+O Quorum compila para **um único executável Go** (`cmd/quorum`). Todos os módulos — orquestração, adapters, correlação, consenso, alias, crosswalk, filtro, relatório, métricas — vivem no mesmo processo e se comunicam por chamadas de função in-process, não por rede. A modularidade é garantida por **fronteiras de pacote** (`internal/*`) com responsabilidades únicas e dependências unidirecionais, não por separação em serviços.
 
 Por que monolito modular:
 
 - **A unidade de trabalho é uma execução curta e batch.** Um `quorum scan` roda, produz um artefato (relatório) e termina. Não há tráfego contínuo, sessões, nem multitenancy que justifiquem processos de longa duração.
 - **CI/CD é o ambiente alvo.** O binário precisa ser fácil de baixar, pinar por digest e executar num runner ou container. Um único artefato assinado (cosign + SLSA) é trivial de auditar; um enxame de serviços não é.
 - **Latência e simplicidade.** Passar `[]model.Finding` entre etapas por chamada de função custa nanossegundos e zero serialização. A correlação precisa de todos os findings em memória ao mesmo tempo (agrupamento por chave) — distribuí-los só adicionaria custo.
-- **Operação trivial.** Sem orquestração de containers em runtime, sem service discovery, sem rede interna. O usuário roda um comando.
+- **Operação trivial.** Sem orquestração de containers em runtime, sem service discovery, sem rede interna. O usuário roda um comando. Mesmo com 12 scanners, cada um permanece um subprocesso invocado in-process, não um serviço.
 
 ### 2.2 Ports & Adapters (hexagonal)
 
-O coração da extensibilidade é a interface **`adapter.Adapter`** (`internal/adapter/adapter.go`), o *port* que isola o núcleo (orquestrador, correlação, consenso) das ferramentas externas. Cada scanner OSS é um *adapter* que sabe (a) invocar a CLI da ferramenta e (b) traduzir a saída nativa para `model.Finding`. Adicionar um scanner = adicionar um arquivo em `internal/adapter/`; **nada no núcleo muda**.
+O coração da extensibilidade é a interface **`adapter.Adapter`** (`internal/adapter/adapter.go`), o *port* que isola o núcleo (orquestrador, correlação, consenso) das ferramentas externas. Cada scanner OSS é um *adapter* que sabe (a) invocar a CLI da ferramenta e (b) traduzir a saída nativa para `model.Finding`. Adicionar um scanner = adicionar um arquivo em `internal/adapter/`; **nada no núcleo muda**. Foi exatamente assim que o pool cresceu de 6 para 12 adapters entre a v0.2.3 e a v0.7.4.
 
 ```go
 // internal/adapter/adapter.go
@@ -50,12 +52,25 @@ type Adapter interface {
 }
 ```
 
+Os 12 adapters registrados hoje, por família de engine (a mesma taxonomia usada pelo consenso — ver §6):
+
+| Família (`scannerCategory`) | Adapters | Tipo de finding predominante |
+|-----------------------------|----------|------------------------------|
+| `sca` | trivy, grype | `VULN` |
+| `iac` | checkov, kics, terrascan, tfsec, regula | `MISCONFIG` |
+| `policy` | conftest | `MISCONFIG` (avalia SEU Rego de `./policy`) |
+| `k8s` | kubescape, polaris, kube-score | `K8S_POSTURE` |
+| `hardening` | dockle | `IMG_HARDENING` |
+
 Pontos hexagonais importantes, verificados no código:
 
 - **Registro por `init()`.** Cada adapter chama `adapter.Register(a)` no seu `init()`; o núcleo descobre adapters via `adapter.All()` / `adapter.Get(name)` sem conhecer tipos concretos. Registro duplicado é *panic* (erro de programação).
-- **O núcleo depende da abstração, não da implementação.** O orquestrador opera sobre `[]adapter.Adapter`. Trivy, grype etc. são detalhes plugáveis.
-- **Adapters NÃO calculam identidade.** Eles emitem `Finding` cru/normalizado; `CorrelationKey` e `Fingerprint` são responsabilidade centralizada de `internal/correlate` — isso garante consistência entre ferramentas (DESIGN §5/§6).
-- **Teste de contrato por adapter.** Cada adapter tem fixtures versionadas em `internal/adapter/testdata` e um teste que quebra quando o formato de saída do scanner muda (antes da produção, não depois).
+- **O núcleo depende da abstração, não da implementação.** O orquestrador opera sobre `[]adapter.Adapter`. Trivy, grype, tfsec, conftest etc. são detalhes plugáveis.
+- **`Supports` filtra por alvo.** trivy/grype cobrem `image`+`repo`; dockle só `image`; kube-score/polaris/kubescape cobrem `k8s` (kubescape também `repo`); os IaC (checkov/kics/terrascan/tfsec/regula) e conftest cobrem `repo`+`k8s`. O orquestrador nunca invoca um adapter num alvo que ele não suporta.
+- **Passthrough por scanner.** Cada adapter injeta argumentos extras do operador via `extraArgs(name)`, lidos de `QUORUM_<NAME>_ARGS` (ex.: `QUORUM_CHECKOV_ARGS="--bc-api-key <key>"` destrava políticas Prisma Cloud/Bridgecrew; `QUORUM_CONFTEST_ARGS="--policy <dir>"` aponta o Rego). O valor tem o mesmo nível de confiança das flags — é controlado por quem roda o container.
+- **Adapters NÃO calculam identidade.** Eles emitem `Finding` cru/normalizado; `CorrelationKey` e `Fingerprint` são responsabilidade centralizada de `internal/correlate` — isso garante consistência entre ferramentas (DESIGN §5/§6). A exceção fiel ao código é o **CanonicalControl já-canônico na origem**: trivy emite ids AVD nativamente e o tfsec deriva o AVD do campo `links` (`avdInLink`), de modo que ambos correlacionam sem depender do crosswalk.
+- **Teste de contrato por adapter.** Cada adapter tem fixtures versionadas em `internal/adapter/testdata` e um teste (`adapter_test.go`, `realdata_test.go`) que quebra quando o formato de saída do scanner muda (antes da produção, não depois).
+- **Endurecimento de I/O comum ao port.** `runCmd` faz cap de saída em `QUORUM_MAX_OUTPUT_BYTES` (512 MiB por padrão) para evitar OOM por output-bomb, e um exit não-zero **com** stdout é tratado como sucesso (vários scanners saem não-zero justamente por acharem problemas). Findings de segredo têm o `Match` redigido (`redactSecretText`) para não vazar o valor.
 
 ### 2.3 Pipeline determinístico
 
@@ -75,10 +90,10 @@ O template pede uma justificativa explícita de trade-offs. Cada estilo abaixo f
 
 | Estilo | Veredito | Justificativa técnica |
 |--------|----------|-----------------------|
-| **Microservices** | N/A | A carga é batch, de curta duração e single-tenant. Quebrar correlação/consenso/relatório em serviços introduziria rede, serialização e *service discovery* sem nenhum ganho de escala ou isolamento — e quebraria o requisito central de distribuir **um artefato assinável** (cosign + SLSA). A correlação exige todos os findings em memória simultaneamente; distribuí-los seria contraproducente. |
-| **Serverless (FaaS)** | N/A | Scanners pesados (checkov é um processo Python; grype precisa de DB de vulnerabilidades pré-cacheado de centenas de MB) violam limites de cold-start, tamanho de pacote e tempo de execução de funções. O ambiente alvo é o runner de CI, onde o binário já roda; FaaS adicionaria latência e custo. O timeout padrão de scan é 5m e o probe de versão tolera até 60s de cold-start — incompatível com FaaS típico. |
+| **Microservices** | N/A | A carga é batch, de curta duração e single-tenant. Quebrar correlação/consenso/relatório em serviços introduziria rede, serialização e *service discovery* sem nenhum ganho de escala ou isolamento — e quebraria o requisito central de distribuir **um artefato assinável** (cosign + SLSA). A correlação exige todos os findings dos 12 scanners em memória simultaneamente; distribuí-los seria contraproducente. |
+| **Serverless (FaaS)** | N/A | Scanners pesados (checkov é um processo Python; grype precisa de DB de vulnerabilidades pré-cacheado de centenas de MB — no Quorum ele é embarcado na imagem com `GRYPE_DB_VALIDATE_AGE=false` para não expirar) violam limites de cold-start, tamanho de pacote e tempo de execução de funções. O ambiente alvo é o runner de CI, onde o binário já roda; FaaS adicionaria latência e custo. O timeout padrão de scan é 5m e o probe de versão tolera até 60s de cold-start — incompatível com FaaS típico. |
 | **Event-driven / mensageria** | N/A | Não há produtores/consumidores assíncronos nem fluxo de eventos. O fan-out paralelo dos scanners já é feito in-process com goroutines + `sync.WaitGroup`; um broker (Kafka/NATS/SQS) seria infraestrutura sem propósito para um job que começa e termina. |
-| **CQRS** | N/A | CQRS separa modelos de leitura e escrita sobre um *datastore* mutável. O Quorum não tem banco de dados relacional nem comandos que mutam estado compartilhado: a única "escrita" é o arquivo de relatório, e a única persistência é cache *read-through* (aliases). Sem domínio de escrita, não há nada a segregar. |
+| **CQRS** | N/A | CQRS separa modelos de leitura e escrita sobre um *datastore* mutável. O Quorum não tem banco de dados relacional nem comandos que mutam estado compartilhado: as únicas "escritas" são o arquivo de relatório e o arquivo opcional de métricas (`--metrics`), e a única persistência é cache *read-through* (aliases). Sem domínio de escrita, não há nada a segregar. |
 | **Event Sourcing** | N/A | Não há histórico de eventos de domínio a reconstruir; cada scan é independente e idempotente. |
 
 > Onde houver demanda futura legítima — por exemplo, um modo *runtime/streaming* (Falco/Tetragon) — o próprio DESIGN §2 já o classifica como **produto separado** com modelo de stream, fora do escopo deste binário batch. Ver "Propostas futuras" ao final.
@@ -91,21 +106,22 @@ A dependência flui em uma direção: a camada de CLI (controller) orquestra o p
 
 | Camada | Pacote(s) | Responsabilidade |
 |--------|-----------|------------------|
-| CLI / Controller | `cmd/quorum` (`main.go`, `root.go`, `scan.go`) | Parse de flags (cobra), resolução de alvo/crosswalk/baseline, montagem das dependências, exit codes, sumário em stderr |
+| CLI / Controller | `cmd/quorum` (`main.go`, `root.go`, `scan.go`) | Parse de flags (cobra), validação de alvo (rejeita `-` → argument injection; cap `QUORUM_MAX_TARGET_BYTES` de 20 GiB), resolução de alvo/crosswalk/baseline, montagem das dependências, exit codes, sumário em stderr, métricas Prometheus (`--metrics`), formato de log (`--log-format text\|json`) |
 | Orquestração | `internal/orchestrator` | Seleção de adapters por alvo, fan-out paralelo, probe de versão, timeout por scanner, status por scanner, coleta de findings |
-| Adapters (port) | `internal/adapter` (+ `trivy.go`, `grype.go`, `checkov.go`, `kics.go`, `dockle.go`, `kubescape.go`) | Invocar CLI da ferramenta e traduzir para `model.Finding`; registro; probe `Version`; `Supports`/`Capabilities` |
+| Adapters (port) | `internal/adapter` (12 arquivos: `trivy.go`, `grype.go`, `checkov.go`, `kics.go`, `terrascan.go`, `tfsec.go`, `regula.go`, `conftest.go`, `kubescape.go`, `polaris.go`, `kubescore.go`, `dockle.go`) | Invocar CLI da ferramenta e traduzir para `model.Finding`; registro; probe `Version`; `Supports`/`Capabilities`; passthrough `QUORUM_<NAME>_ARGS` |
 | Identidade / Correlação | `internal/correlate` (`correlate.go`, `key.go`) | Enriquecer (alias + crosswalk), estampar `CorrelationKey` + `Fingerprint` |
-| Resolução de alias | `internal/alias` (`resolver.go`, `osv.go`) | CVE/GHSA → forma canônica (CVE preferido); cadeia local→cache→OSV |
-| Crosswalk | `internal/crosswalk` | Carregar YAML rule→controle canônico (AVD/CIS); resolver `scanner|ruleID` |
-| Consenso | `internal/consensus` | Agrupar por `CorrelationKey`, agregar severidade, `detectionCount`, `confidence`, ordenação estável |
+| Resolução de alias | `internal/alias` (`resolver.go`, `osv.go`) | CVE/GHSA → forma canônica (CVE preferido); cadeia local→cache→OSV (id validado + `url.PathEscape`) |
+| Crosswalk | `internal/crosswalk` | Carregar YAML rule→controle canônico (hub AVD para cloud, hub C-#### para k8s); `schemaVersion` versionado; resolver `scanner\|ruleID` |
+| Consenso | `internal/consensus` | Agrupar por `CorrelationKey`, agregar severidade, `detectionCount`, `confidence` (ponderando diversidade de família de engine), ordenação estável |
 | Filtro / Gating | `internal/filter` | Baseline (`.quorumignore`), `--min-severity`, supressões logadas |
-| Relatório | `internal/report` (`sarif.go`, `json.go`, `xml.go`) | Serializar `Result`/`[]MergedFinding` para SARIF (primário), JSON, XML |
-| Suporte | `internal/cache`, `internal/purl`, `internal/severity`, `internal/model` | Cache de aliases; parsing/normalização de PURL; normalização de severidade; tipos canônicos |
+| Relatório | `internal/report` (`sarif.go`, `json.go`, `xml.go`, `metrics.go`) | Serializar `Result`/`[]MergedFinding` para SARIF (primário), JSON, XML; métricas em texto Prometheus |
+| Suporte | `internal/cache`, `internal/purl`, `internal/severity`, `internal/model` | Cache de aliases (`0600`, `schemaVersion`); parsing/normalização de PURL; normalização de severidade; tipos canônicos |
 
 Observações fiéis ao código:
 
-- O *controller* (`scan.go`) é quem **monta** as dependências: abre o `cache.Store`, cria o `alias.OSVClient` (a menos que `--offline`), carrega o `crosswalk`, constrói o `correlate.Correlator` e injeta tudo em `orchestrator.Options`. Isso mantém o orquestrador agnóstico de I/O de configuração.
+- O *controller* (`scan.go`) é quem **monta** as dependências: abre o `cache.Store`, cria o `alias.OSVClient` (a menos que `--offline`), carrega o `crosswalk` (com fallback para `/opt/quorum/crosswalk` embarcado na imagem), constrói o `correlate.Correlator` e injeta tudo em `orchestrator.Options`. Isso mantém o orquestrador agnóstico de I/O de configuração.
 - Filtro e gating acontecem **depois** do consenso, no controller: `filter.Apply` remove supressões/abaixo-do-mínimo de `res.Merged` antes de emitir e de aplicar `--fail-on`.
+- Escrita segura: relatório com `filepath.Clean` e perm `0600` (pode carregar detalhe sensível); métricas com `0644` (contagens não-sensíveis, feitas para scrape).
 
 ---
 
@@ -116,31 +132,30 @@ flowchart TB
     user([Usuário / CI runner]) -->|quorum scan target flags| CLI
 
     subgraph controller["cmd/quorum — CLI / Controller (cobra)"]
-        CLI["scan.go<br/>resolve alvo, crosswalk, baseline<br/>monta dependências, exit codes"]
+        CLI["scan.go<br/>valida alvo · resolve crosswalk/baseline<br/>monta dependências · exit codes<br/>--metrics · --log-format"]
     end
 
     CLI -->|orchestrator.Options| ORCH
 
     subgraph core["Núcleo (in-process, binário único)"]
-        ORCH["internal/orchestrator<br/>seleciona adapters · fan-out paralelo<br/>probe de versão · timeout/scanner · status"]
+        ORCH["internal/orchestrator<br/>seleciona adapters por alvo · fan-out paralelo<br/>probe de versão · timeout/scanner · status"]
 
-        subgraph ports["Adapters — Ports & Adapters (port: adapter.Adapter)"]
-            TRIVY["trivy"]
-            GRYPE["grype"]
-            CHECKOV["checkov"]
-            KICS["kics"]
-            DOCKLE["dockle"]
-            KUBE["kubescape"]
+        subgraph ports["Adapters — Ports & Adapters (port: adapter.Adapter) — 12 scanners"]
+            SCA["sca:<br/>trivy · grype"]
+            IAC["iac:<br/>checkov · kics · terrascan<br/>tfsec · regula"]
+            POL["policy:<br/>conftest (seu Rego)"]
+            K8S["k8s:<br/>kubescape · polaris · kube-score"]
+            HARD["hardening:<br/>dockle"]
         end
 
-        ORCH --> TRIVY & GRYPE & CHECKOV & KICS & DOCKLE & KUBE
+        ORCH --> SCA & IAC & POL & K8S & HARD
 
         CORR["internal/correlate<br/>enrich + CorrelationKey + Fingerprint"]
-        CONS["internal/consensus<br/>group · detectionCount · confidence"]
+        CONS["internal/consensus<br/>group · detectionCount · confidence<br/>(diversidade de família de engine)"]
         FILT["internal/filter<br/>baseline + min-severity"]
-        REP["internal/report<br/>SARIF · JSON · XML"]
+        REP["internal/report<br/>SARIF · JSON · XML · métricas"]
 
-        TRIVY & GRYPE & CHECKOV & KICS & DOCKLE & KUBE -->|"[]model.Finding"| ORCH
+        SCA & IAC & POL & K8S & HARD -->|"[]model.Finding"| ORCH
         ORCH -->|"[]Finding"| CORR
         CORR -->|"keyed []Finding"| CONS
         CONS -->|"[]MergedFinding"| FILT
@@ -149,8 +164,8 @@ flowchart TB
 
     subgraph deps["Dependências do correlate"]
         ALIAS["internal/alias<br/>CVE/GHSA canônico"]
-        CW["internal/crosswalk<br/>rule → controle canônico"]
-        CACHE[("cache de aliases<br/>~/.cache/quorum/aliases.json")]
+        CW["internal/crosswalk<br/>rule → controle canônico<br/>hub AVD (cloud) · hub C-#### (k8s)"]
+        CACHE[("cache de aliases<br/>~/.cache/quorum/aliases.json (0600)")]
         OSV{{"OSV.dev<br/>(desligado por --offline)"}}
     end
 
@@ -160,6 +175,7 @@ flowchart TB
     ALIAS -.->|fallback gracioso| OSV
 
     REP -->|arquivo / stdout| OUT[["report.sarif|json|xml"]]
+    REP -.->|arquivo Prometheus| MET[["metrics.prom (--metrics)"]]
     REP -.->|exit code 0/1/2| user
 
     MODEL["internal/model<br/>(tipos canônicos, sem deps)"]
@@ -168,7 +184,7 @@ flowchart TB
     MODEL -.-> CONS
 ```
 
-Leitura do diagrama: o controller é a única camada com I/O de configuração; o orquestrador é o coordenador de concorrência; os adapters são plugáveis pela interface `adapter.Adapter`; correlação/consenso/filtro/relatório são estágios sequenciais do pipeline; `internal/model` é o núcleo do qual todos dependem mas que não depende de ninguém.
+Leitura do diagrama: o controller é a única camada com I/O de configuração; o orquestrador é o coordenador de concorrência; os 12 adapters (agrupados por família de engine) são plugáveis pela interface `adapter.Adapter`; correlação/consenso/filtro/relatório são estágios sequenciais do pipeline; `internal/model` é o núcleo do qual todos dependem mas que não depende de ninguém.
 
 ---
 
@@ -182,7 +198,7 @@ sequenceDiagram
     actor U as Usuário/CI
     participant C as cmd/quorum (scan.go)
     participant O as orchestrator
-    participant A as adapters (N em paralelo)
+    participant A as adapters (até 12 em paralelo)
     participant R as correlate
     participant AL as alias
     participant X as crosswalk
@@ -191,18 +207,19 @@ sequenceDiagram
     participant P as report
 
     U->>C: quorum scan target --type ... --format sarif
-    C->>C: resolve alvo, crosswalk dir, baseline
+    C->>C: valida alvo (rejeita '-', cap de tamanho)
+    C->>C: resolve crosswalk dir (fallback /opt/quorum/crosswalk), baseline
     C->>C: monta cache + OSV (se !offline) + Correlator
     C->>O: Run(ctx, target, Options{Scanners, PerScannerTime, Correlator})
 
-    O->>O: selectAdapters(target, scanners)
+    O->>O: selectAdapters(target, scanners) — filtra por Supports
     note over O,A: fan-out: 1 goroutine por adapter, WaitGroup
 
     par scan (paralelo)
         O->>A: Supports(target)? Version(ctx) [probe 60s]
         note right of A: distingue timeout / killed(OOM) / não-instalado
         A-->>O: status = ran|skipped|unavailable|error|timeout
-        O->>A: Run(ctx, target) [timeout por scanner]
+        O->>A: Run(ctx, target) [timeout por scanner + cap de output]
         A->>A: normalize: saída nativa → []model.Finding
         A-->>O: []model.Finding (canônico)
     end
@@ -214,9 +231,10 @@ sequenceDiagram
             R->>AL: Canonical(id, knownAliases)
             AL->>AL: 1) aliases locais → 2) cache → 3) OSV (CVE preferido)
             AL-->>R: id canônico (degrada gracioso se rede falha)
-        else MISCONFIG / K8S / IMG_HARDENING
-            R->>X: Resolve(scanner, ruleID)
-            X-->>R: controle canônico (ou Unmapped=true: nunca chuta match)
+        else MISCONFIG / K8S_POSTURE / IMG_HARDENING
+            R->>R: CanonicalControl já preenchido? (trivy AVD, tfsec AVD via links) → mantém
+            R->>X: senão Resolve(scanner, ruleID)
+            X-->>R: controle canônico (AVD/C-####) ou Unmapped=true: nunca chuta match
         end
         R->>R: CorrelationKey = BuildKey(f); Fingerprint = sha256(key)
     end
@@ -224,9 +242,9 @@ sequenceDiagram
 
     O->>K: Merge(findings)
     K->>K: agrupa por CorrelationKey
-    K->>K: detectionCount, severidade agregada (max)
-    K->>K: confidence = f(count, diversidade, severidade, autoritativo)
-    K->>K: ordena estável (severidade, confidence, count)
+    K->>K: detectionCount = scanners distintos, severidade agregada (max)
+    K->>K: confidence = f(count, diversidade de família, severidade, autoritativo)
+    K->>K: ordena estável (severidade, confidence, count, key)
     K-->>O: []MergedFinding
 
     O-->>C: Result{Runs, Findings, Merged, Duration}
@@ -235,7 +253,7 @@ sequenceDiagram
     F->>F: suprime por fingerprint/correlationKey + abaixo de min-severity
     F-->>C: kept (supressões sempre logadas)
 
-    C->>P: Write(buf, result, format)
+    C->>P: Write(buf, result, format)  [+ WriteMetrics se --metrics]
     P-->>C: SARIF/JSON/XML
     C->>U: escreve arquivo / stdout + sumário (stderr)
     C->>U: exit 0 (ok) | 1 (--fail-on disparou) | 2 (erro)
@@ -245,6 +263,9 @@ Pontos fiéis ao código que o diagrama reflete:
 
 - O **probe de versão** roda com timeout próprio (`Options.ProbeTime`, default **60s**) e classifica a falha: *timeout* (lento/sem memória), *killed* (provável OOM, via `signal: killed`) ou *não-instalado*. O status nunca confunde "0 findings" com "não rodou" (DESIGN §14, "0 findings is not proof of safety").
 - Um exit não-zero de scanner com saída em stdout é tratado como **sucesso** (`runCmd`): vários scanners saem não-zero justamente por terem encontrado problemas.
+- A resolução de controle no `correlate` **respeita `CanonicalControl` já preenchido na origem** (trivy emite AVD nativo; tfsec deriva AVD do `links`), consultando o crosswalk apenas quando o adapter não trouxe controle canônico. Isso faz tfsec e trivy correlacionarem sem entrada de crosswalk.
+- O crosswalk resolve por dois hubs, DERIVADOS de output real (regra *false split > false merge*): **AVD** para nuvem (`aws.yaml`/`azure.yaml`/`gcp.yaml`: S3/IAM/EBS/SG/RDS/KMS/CloudTrail/VPC-flow-logs, Azure Storage/Key Vault, GCP bucket/firewall/SQL) e **C-####** (controles kubescape) para k8s (`k8s.yaml`: privilege-escalation, privileged, non-root, limites de cpu/mem, probes, read-only-fs, linux-hardening, automount-SA, network-policy, host-network, host-PID/IPC, capabilities, secrets — cruzando kubescape × polaris × kube-score).
+- **RBAC segue single-engine**: a análise de RBAC do kubescape exige contexto de cluster ao vivo, sem contraparte cross-engine equivalente, então não entra no crosswalk k8s (documentado; nunca se força um match).
 - Se o `Correlator` for `nil`, o orquestrador ainda estampa `CorrelationKey`/`Fingerprint` (via `BuildKey`/`Fingerprint`) para permitir agrupamento — apenas pula o enriquecimento (alias/crosswalk).
 
 ---
@@ -254,23 +275,28 @@ Pontos fiéis ao código que o diagrama reflete:
 | Decisão | Alternativa rejeitada | Trade-off aceito |
 |---------|----------------------|------------------|
 | Binário único (monolito modular) | Microservices/FaaS | Menos isolamento de falha entre estágios; ganha simplicidade, assinabilidade e latência |
-| Ports & Adapters via interface | Acoplar scanners no núcleo | Um pouco mais de boilerplate por adapter; ganha extensibilidade sem tocar no core |
-| Fan-out com goroutines + timeout/scanner | Execução sequencial | Maior pico de memória (todos os scanners ao mesmo tempo); ganha tempo de parede |
+| Ports & Adapters via interface | Acoplar scanners no núcleo | Um pouco mais de boilerplate por adapter; ganha extensibilidade — foi assim que se foi de 6 para 12 scanners sem tocar no core |
+| Fan-out com goroutines + timeout/scanner | Execução sequencial | Maior pico de memória (até 12 scanners ao mesmo tempo); ganha tempo de parede |
 | Probe de 60s generoso | Probe curto | Scan demora mais a marcar tool ausente; evita falso "unavailable" em cold-start/runner com pouca RAM |
-| *False split > false merge* | Merge agressivo | Mais findings duplicados aparentes; nunca esconde risco por merge errado |
+| *False split > false merge* | Merge agressivo | Mais findings duplicados aparentes; nunca esconde risco por merge errado. O próprio crosswalk é derivado de output real sob essa regra |
+| Consenso por diversidade de família de engine | Contagem crua de detecções | Duas engines da mesma família contam menos que duas famílias distintas; mais nuance no `confidence`, mais complexidade no score |
+| Crosswalk multi-hub (AVD para cloud, C-#### para k8s) | Um único hub universal | Precisa manter mapeamentos por domínio; ganha correlação real entre engines de IaC e de posture |
+| `CanonicalControl` na origem (trivy/tfsec AVD) | Sempre passar pelo crosswalk | Duas fontes de verdade para o controle; ganha correlação tfsec↔trivy sem entrada de mapeamento |
 | Cache de alias read-through | Sempre consultar OSV | Possível staleness do cache; ganha idempotência e velocidade em CI, e funciona offline |
 | Crosswalk com `Unmapped` flag | Inferir match | Findings isolados quando não mapeados; nunca inventa correlação |
+| Policy-as-code trazida pelo usuário (conftest/Rego) | Regras embutidas de política | Sem política padrão (conftest sem Rego reporta `error`, esperado); ganha flexibilidade total ao operador |
 
 ---
 
 ## 8. Atributos de qualidade (mapeamento)
 
-- **Extensibilidade:** novo scanner = novo arquivo em `internal/adapter` + fixture de contrato; zero mudança no núcleo.
+- **Extensibilidade:** novo scanner = novo arquivo em `internal/adapter` + fixture de contrato; zero mudança no núcleo (comprovado: 6→12 adapters).
 - **Determinismo/Idempotência:** chaves e fingerprints são funções puras; consenso ordena de forma estável; mesma entrada ⇒ mesmo SARIF.
-- **Resiliência:** degradação graciosa em falha de rede (alias/OSV); status explícito por scanner; timeout isolado por scanner não derruba os demais.
-- **Observabilidade:** logs de progresso em stderr (silenciáveis com `--quiet`), sumário por scanner com status, supressões sempre logadas.
-- **Segurança da cadeia:** artefato único assinado keyless (cosign/OIDC) + atestação SLSA build-provenance; imagens `:full`/`:slim` no GHCR; ver [10-infraestrutura.md](10-infraestrutura.md).
-- **Testabilidade:** contract tests por adapter; injeção de dependências no controller permite stub de OSV/cache nos testes.
+- **Resiliência:** degradação graciosa em falha de rede (alias/OSV); status explícito por scanner; timeout isolado por scanner não derruba os demais; caps de DoS (`QUORUM_MAX_OUTPUT_BYTES` 512 MiB, `QUORUM_MAX_TARGET_BYTES` 20 GiB) contra output/target bombs.
+- **Observabilidade:** logs de progresso em stderr (`--log-format text|json`, silenciáveis com `--quiet`), sumário por scanner com status, supressões sempre logadas, métricas Prometheus opcionais (`--metrics`, textfile collector).
+- **Segurança da cadeia:** artefato único assinado keyless (cosign/OIDC, com retry) + atestação SLSA build-provenance e SBOM SPDX atestada (por imagem e por binário); bases pinadas por `sha256`; binários de scanner de terceiros (kubescape/tfsec/terrascan/regula/conftest) verificados por checksum; imagens `:full`/`:slim` no GHCR; ver [10-infraestrutura.md](10-infraestrutura.md).
+- **Segurança de entrada:** alvo iniciando com `-` recusado (argument injection); `--output` com `filepath.Clean` e perm `0600`; id de OSV validado e `url.PathEscape`; cache `0600` com `schemaVersion`; segredos redigidos no `Match`.
+- **Testabilidade:** contract tests por adapter; injeção de dependências no controller permite stub de OSV/cache nos testes; cobertura de testes reportada no CI.
 
 ---
 
@@ -280,35 +306,41 @@ Use ao adicionar/alterar componentes para manter a arquitetura íntegra.
 
 - [ ] Novo scanner implementa **toda** a interface `adapter.Adapter` (`Name/Version/Supports/Capabilities/Run`).
 - [ ] Novo adapter chama `adapter.Register` no `init()` e não colide com nome existente.
-- [ ] Adapter **não** calcula `CorrelationKey`/`Fingerprint` (responsabilidade de `internal/correlate`).
+- [ ] `Supports` restringe corretamente os alvos (`image|repo|k8s`); o orquestrador nunca roda o adapter num alvo não suportado.
+- [ ] Adapter **não** calcula `CorrelationKey`/`Fingerprint` (responsabilidade de `internal/correlate`). Exceção legítima: preencher `CanonicalControl` quando a ferramenta já emite AVD (trivy/tfsec).
 - [ ] Adapter possui fixture versionada em `internal/adapter/testdata` e contract test.
-- [ ] `Run` traduz a saída para `model.Finding`; nenhuma lógica de negócio opera sobre JSON cru de scanner.
+- [ ] `Run` traduz a saída para `model.Finding`; nenhuma lógica de negócio opera sobre JSON cru de scanner; usa `runCmd`/`extraArgs` (respeitando cap de output e passthrough `QUORUM_<NAME>_ARGS`).
 - [ ] Falhas de rede (OSV) degradam graciosamente, nunca falham o scan inteiro.
 - [ ] Mudanças no pipeline preservam determinismo (chave = função pura dos dados normalizados).
 - [ ] Status de scanner reportado corretamente (`ran|skipped|unavailable|error|timeout`); "0 findings" nunca mascara "não rodou".
+- [ ] Nova entrada de crosswalk mapeia para o hub correto (AVD para cloud, C-#### para k8s) e é derivada de output real; sem match, marca `Unmapped` em vez de chutar.
 - [ ] Nenhuma dependência nova reintroduz frontend web, banco relacional, API REST, IA ou runtime de longa duração.
-- [ ] Crosswalk não resolvido marca `Unmapped` em vez de chutar correlação.
 
 ---
 
 ## 10. Não-objetivos e propostas futuras (claramente separadas)
 
-**Não-objetivos (N/A por design):** frontend web, banco de dados relacional, API REST HTTP, autenticação/contas de usuário, IA/LLM, e runtime/cloud de longa duração. Justificativa: o Quorum é um job batch CLI/Docker single-tenant cujo contrato é "entra alvo, sai relatório + exit code". Esses componentes exigiriam um modelo operacional incompatível com o artefato único assinável e com a execução em runner de CI.
+**Não-objetivos (N/A por design):** frontend web, banco de dados relacional, API REST HTTP, autenticação/contas de usuário, IA/LLM, e runtime/cloud de longa duração. Justificativa: o Quorum é um job batch CLI/Docker single-tenant cujo contrato é "entra alvo, sai relatório + exit code". Esses componentes exigiriam um modelo operacional incompatível com o artefato único assinável e com a execução em runner de CI. Essa fronteira segue inalterada da v0.2.3 à v0.7.4 — o produto cresceu em profundidade (mais scanners, consenso multi-cloud/k8s, supply chain endurecida), não em superfície arquitetural.
+
+**Já implementado desde a v0.2.3 (era roadmap, hoje é comportamento atual):**
+
+- **Consenso além de SCA:** correlação de MISCONFIG/IaC e K8s posture via crosswalk multi-hub (AVD para nuvem, C-#### para k8s), cruzando checkov/kics/terrascan/tfsec/regula e kubescape/polaris/kube-score.
+- **Policy-as-code opcional** (Conftest/OPA): o usuário traz seu Rego (`./policy`), integrado ao mesmo relatório e consenso — antes previsto para a v1.0, já entregue.
+- **Distribuição endurecida:** GitHub Action composite que cosign-verifica a imagem e auto-monta `/var/run/docker.sock` em alvos `image`; tag móvel `v0` avançada automaticamente a cada release semver; atestações SLSA/SBOM.
 
 **Propostas futuras (não implementadas hoje):**
 
 - **Módulo runtime separado** (Falco *ou* Tetragon): modelo de *stream*, fora deste binário batch — seria um produto à parte (DESIGN §2/§13).
 - **Perfis de imagem** (`:sca`, `:iac`, `:k8s`) caso o tamanho da `:full` incomode (DESIGN §12).
-- **Policy-as-code opcional** (Conftest/OPA) como camada que o usuário traz, integrada ao mesmo relatório (DESIGN §13, v1.0).
 
-Estas propostas são roadmap, não comportamento atual da v0.2.3.
+Estas propostas são roadmap, não comportamento atual da v0.7.4.
 
 ---
 
 ## Premissas
 
-1. Tomei o código da branch `main` (v0.2.3) como fonte de verdade. Onde DESIGN.md (marcado "Draft v0.1") diverge do código, segui o código — por exemplo, a assinatura real de `alias.Resolver.Canonical(ctx, id, knownAliases)` e o `defaultProbeTime = 60s` em `orchestrator.go`.
-2. Assumi que `internal/adapter/testdata` contém as fixtures de contrato citadas no DESIGN §5/§14; não inspecionei cada fixture individualmente, mas a presença dos testes (`adapter_test.go`, `realdata_test.go`) confirma o padrão.
-3. Os detalhes de distribuição/supply chain (imagens `:full`/`:slim`, cosign, SLSA, GitHub Action composite) vêm do briefing do produto e do DESIGN §12; este documento os referencia mas não os auditou em `release.yml`/`action.yml` — ver [10-infraestrutura.md](10-infraestrutura.md) para a fonte autoritativa.
-4. Os links relativos para outros documentos de `docs/` (`01-visao-geral.md`, `06-interfaces-cli-e-formatos.md`, `10-infraestrutura.md`) assumem a numeração padrão do conjunto de docs; no momento da escrita, este (`04-arquitetura.md`) é o arquivo presente em `docs/`.
-5. O diagrama de sequência representa o caminho feliz com `Correlator` não-nulo e `--offline` desligado; variações (offline, correlator nil, scanner indisponível) estão descritas em texto.
+1. Tomei o código da branch `main` (v0.7.4) como fonte de verdade. Onde DESIGN.md diverge do código, segui o código — por exemplo, a assinatura real de `alias.Resolver.Canonical(ctx, id, knownAliases)`, o `defaultProbeTime = 60s` em `orchestrator.go`, a taxonomia de famílias de engine em `consensus.scannerCategory` e o fato de trivy/tfsec já emitirem `CanonicalControl` AVD na origem.
+2. Contei **12 adapters** registrados em `internal/adapter` (trivy, grype, checkov, kics, terrascan, tfsec, regula, conftest, kubescape, polaris, kube-score, dockle), confirmados pelos respectivos `Name()`/`Register()`. Assumi que `internal/adapter/testdata` contém as fixtures de contrato citadas no DESIGN §5/§14; a presença dos testes (`adapter_test.go`, `realdata_test.go`) confirma o padrão sem inspecionar cada fixture.
+3. Os detalhes de distribuição/supply chain (imagens `:full` linux/amd64 e `:slim` amd64+arm64, cosign keyless com retry, SLSA build-provenance, SBOM SPDX atestada, GitHub Action composite, tag móvel `v0` via `tag-major.yml`) vêm do briefing do produto e dos manifestos de release; este documento os referencia mas não os auditou linha a linha em `release.yml`/`action.yml`/`.goreleaser.yaml` — ver [10-infraestrutura.md](10-infraestrutura.md) para a fonte autoritativa.
+4. O conteúdo dos hubs de crosswalk (AVD para `aws/azure/gcp.yaml`, C-#### para `k8s.yaml`, cobertura de controles) foi tomado do briefing e da presença dos arquivos em `crosswalk/`; o mecanismo de carga (`crosswalk.Load`, `schemaVersion`, fallback `/opt/quorum/crosswalk`) foi verificado no código.
+5. O diagrama de sequência representa o caminho feliz com `Correlator` não-nulo e `--offline` desligado; variações (offline, correlator nil, scanner indisponível, conftest sem Rego → `error`) estão descritas em texto.

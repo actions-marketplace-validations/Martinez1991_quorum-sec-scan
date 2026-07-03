@@ -2,12 +2,16 @@
 
 Esta é a landing page (índice mestre) da documentação enterprise do **Quorum** (`quorum-sec-scan`),
 uma ferramenta de **consensus security scanning** entregue como **CLI e imagens Docker**. O Quorum
-orquestra um pool de scanners OSS (trivy, grype, checkov, kics, dockle, kubescape), normaliza tudo
-para um modelo canônico (`model.Finding`), resolve aliases de vulnerabilidade (CVE/GHSA via OSV.dev),
-correlaciona findings equivalentes por um `correlationKey` determinístico, calcula um score de
-confiança (consensus) e emite relatório **SARIF** (primário), **JSON** ou **XML**. O princípio de
-projeto é **"false split > false merge"** e o lema operacional é **"0 findings is not proof of safety"**.
-Esta documentação descreve o produto **AS-IS na versão v0.2.3** (branch `main` como fonte de verdade);
+orquestra um pool de **12 scanners OSS** — trivy, grype, checkov, kics, dockle, kubescape, polaris,
+kube-score, terrascan, tfsec, regula e conftest (policy-as-code sobre Rego do operador em `./policy`) —
+normaliza tudo para um modelo canônico (`model.Finding`), resolve aliases de vulnerabilidade
+(CVE/GHSA via OSV.dev), correlaciona findings equivalentes por um `correlationKey` determinístico,
+calcula um score de confiança (consensus) e emite relatório **SARIF** (primário), **JSON** ou **XML**.
+O **consenso** vai além de SCA e cobre **IaC multi-cloud** (AWS/Azure/GCP via hub AVD) e **postura
+Kubernetes** (hub `C-####` do kubescape, correlacionando kubescape × polaris × kube-score), com
+crosswalks derivados de output real; RBAC segue single-engine (documentado). O princípio de projeto é
+**"false split > false merge"** e o lema operacional é **"0 findings is not proof of safety"**.
+Esta documentação descreve o produto **AS-IS na versão v0.7.4** (branch `main` como fonte de verdade);
 itens de **frontend web, banco de dados relacional, API REST HTTP e IA/LLM** são marcados **N/A** por
 arquitetura, com justificativa técnica e, quando útil, uma "Proposta futura" claramente separada.
 
@@ -19,16 +23,16 @@ arquitetura, com justificativa técnica e, quando útil, uma "Proposta futura" c
 |---|-----------|---------------------|
 | 00 | [Índice](00-index.md) | Esta página: landing, mapa de leitura, registros de premissas/lacunas e metadados. |
 | 01 | [Visão Geral](01-visao-geral.md) | O que é o Quorum, escopo CLI/Docker, princípios e fronteiras N/A. |
-| 02 | [Requisitos Funcionais](02-requisitos-funcionais.md) | Comandos, flags, exit codes, scanners e matriz de targets suportados. |
-| 03 | [Requisitos Não Funcionais](03-requisitos-nao-funcionais.md) | Metas de performance, SLO/SLI alvo, supply chain, conformidade interpretativa. |
-| 04 | [Arquitetura](04-arquitetura.md) | Pipeline, pacotes `internal/*`, fan-out do orchestrator e diagrama de sequência. |
-| 05 | [Modelagem de Dados](05-modelo-de-dados.md) | `model.Finding`, MergedFinding, fingerprints e formas de JSON/XML. |
+| 02 | [Requisitos Funcionais](02-requisitos-funcionais.md) | Comandos, flags (`--metrics`/`--log-format`), exit codes, 12 scanners e matriz de targets. |
+| 03 | [Requisitos Não Funcionais](03-requisitos-nao-funcionais.md) | Performance, SLO/SLI alvo, supply chain (SLSA/SBOM atestado), conformidade interpretativa. |
+| 04 | [Arquitetura](04-arquitetura.md) | Pipeline, pacotes `internal/*`, fan-out do orchestrator, crosswalks de consenso e sequência. |
+| 05 | [Modelagem de Dados](05-modelo-de-dados.md) | `model.Finding`, MergedFinding, crosswalk YAML, fingerprints e formas de JSON/XML. |
 | 06 | [Interfaces (CLI) e Formatos de Saída](06-interfaces-cli-e-formatos.md) | Contrato da CLI, `list-scanners`, SARIF/JSON/XML e exemplos de invocação. |
 | 07 | [Persistência e Artefatos](07-persistencia-e-artefatos.md) | Cache de aliases, Grype DB, crosswalk YAML, baseline `.quorumignore` e relatórios. |
 | 08 | [Frontend / Experiência de Terminal](08-frontend.md) | UX de terminal: stdout/stderr, summary, ausência de cor/TTY (web é N/A). |
 | 09 | [Backend](09-backend.md) | `cmd/quorum` + `internal/*` como "backend" CLI; sem servidor/daemon (web N/A). |
-| 10 | [Infraestrutura](10-infraestrutura.md) | Build, distribuição GHCR (`:full`/`:slim`), cosign + SLSA; runtime hospedado N/A. |
-| 11 | [DevOps](11-devops.md) | Workflows CI/e2e/release, fluxo de PR, tag móvel `v0` e verificação do consumidor. |
+| 10 | [Infraestrutura](10-infraestrutura.md) | Build, distribuição GHCR (`:full`/`:slim`), cosign keyless + SLSA + SBOM SPDX atestado; runtime hospedado N/A. |
+| 11 | [DevOps](11-devops.md) | Workflows CI/e2e/release, fluxo de PR, tag móvel `v0` automática (`tag-major.yml`) e verificação do consumidor. |
 | 12 | [Segurança](12-seguranca.md) | Modelo de ameaças, riscos R1–R8, supply chain e mapeamentos de framework. |
 | 13 | [IA (Inteligência Artificial)](13-ia.md) | Confirmação de **ausência de IA/LLM/ML**; OSV é lookup determinístico (N/A + proposta futura). |
 | 14 | [Observabilidade](14-observabilidade.md) | Logs `[quorum]` em stderr, campos SARIF/JSON e telemetria proposta. |
@@ -91,7 +95,7 @@ checklists. Cross-links usam caminhos relativos dentro de `docs/`.
 
 ## Fronteiras de escopo (AS-IS)
 
-O Quorum é **CLI/Docker only**. Os domínios abaixo são **N/A por arquitetura** na v0.2.3:
+O Quorum é **CLI/Docker only**. Os domínios abaixo são **N/A por arquitetura** na v0.7.4:
 
 | Domínio | Status | Justificativa técnica | Onde se aprofundar |
 |---------|--------|-----------------------|--------------------|
@@ -111,14 +115,14 @@ documento aparecem na seção "## Premissas" do respectivo arquivo.
 
 | ID | Premissa | Documentos-fonte |
 |----|----------|------------------|
-| A-01 | A **branch `main` (produto v0.2.3)** é a fonte de verdade; onde `DESIGN.md` (Draft v0.1) diverge, prevalece o código. | 04, 05, 09, 18 |
-| A-02 | A constante `version` em `root.go` é `0.1.0` por ser **sobrescrita em build-time via `-ldflags`**; releases injetam `0.2.3`. Exemplos usam `0.2.3`. | 02, 05, 06, 09 |
+| A-01 | A **branch `main` (produto v0.7.4)** é a fonte de verdade; onde `DESIGN.md` (Draft v0.1) diverge, prevalece o código. | 04, 05, 09, 18 |
+| A-02 | A constante `version` em `root.go` é `0.1.0` por ser **sobrescrita em build-time via `-ldflags`** (GoReleaser); releases injetam `0.7.4`. Exemplos usam `0.7.4`. | 02, 05, 06, 09 |
 | A-03 | `report.Version = "0.1.0"` é reportado fielmente e tratado como **versão de contrato / namespace de fingerprint** (`quorum/v1`), não versão do produto. | 05, 06 |
 | A-04 | O Quorum é **CLI/Docker only**: web, RDBMS, API REST, auth e IA/LLM são **N/A** por arquitetura. | 01, 03, 08, 09, 13, 15, 17, 20, 99 |
 | A-05 | **OSV.dev é a única dependência de rede em runtime**, opcional e com degradação graciosa; `--offline` a desabilita (operação air-gapped). | 01, 02, 03, 12 |
-| A-06 | `--timeout` mapeia para **PerScannerTime** (por scanner); o **ProbeTime de 60s** (`defaultProbeTime`) é separado e **não exposto como flag** na v0.2.3. | 02, 14, 99 |
+| A-06 | `--timeout` mapeia para **PerScannerTime** (por scanner); o **ProbeTime de 60s** (`defaultProbeTime`) é separado e **não exposto como flag** na v0.7.4. | 02, 14, 99 |
 | A-07 | `correlationKey` e `confidence` são **determinísticos** sobre os dados normalizados. | 01, 05 |
-| A-08 | ~~`polaris` aparece em `scannerCategory` sem adapter~~ — **removido na v0.4.3** (ver G-03); não há mais scanner fantasma no consenso. | 02, 05, 09, 16 |
+| A-08 | ~~`polaris` aparece em `scannerCategory` sem adapter~~ — **resolvido**: `polaris` e `kube-score` são **adapters reais** (K8S_POSTURE) desde a v0.5.0 (ver G-03), participando do consenso de postura K8s. Não há scanner fantasma. | 02, 05, 09, 16 |
 | A-09 | A matriz de targets reflege `Supports`/`Capabilities` lidos do código, **preservando divergências** (ex.: kubescape `Supports` repo+k8s mas declara capability só k8s). | 02 |
 | A-10 | O **cache de aliases não tem TTL**; gerenciamento/limpeza são manuais; melhorias listadas como proposta futura. | 02, 07 |
 | A-11 | Metas de performance e **SLO/SLI são alvos de engenharia**, não validados por benchmark formal no repo. | 03, 20 |
@@ -174,7 +178,7 @@ Decisões que dependem de produto/mantenedores e que destravam ou ajustam a docu
 
 **Produto e escopo**
 
-- [ ] **Polaris**: virará adapter (e em qual release — v0.3.x vs série v1.x/V3) ou a entrada em `scannerCategory` deve ser removida? (G-03)
+- [x] **Polaris**: virará adapter ou a entrada em `scannerCategory` deve ser removida? (G-03) — ✅ resolvido: `polaris` + `kube-score` são adapters reais (K8S_POSTURE) desde a v0.5.0.
 - [ ] **kubescape**: a divergência `Supports` repo+k8s vs capability só k8s é intencional? Pode confundir usuários em alvos `repo`. (A-09)
 - [ ] Há apetite por **perfis de imagem adicionais** (`:sca`/`:iac`/`:k8s`) ou o par `:full`/`:slim` é definitivo?
 - [ ] Há apetite por **`--format table/markdown`** e PR decoration mantendo o produto estritamente CLI (automação só no Action)?
@@ -234,13 +238,14 @@ Premissas específicas deste índice (além das consolidadas acima):
 | Campo | Valor |
 |-------|-------|
 | Produto | Quorum (`quorum-sec-scan`) |
-| Versão documentada | **v0.2.3** (AS-IS) |
+| Versão documentada | **v0.7.4** (AS-IS) |
 | Fonte de verdade | branch `main` |
+| Scanners | **12** (trivy, grype, checkov, kics, dockle, kubescape, polaris, kube-score, terrascan, tfsec, regula, conftest) |
 | Linguagem | Go 1.26 (CLI com cobra) |
-| Distribuição | Docker GHCR `:full`/`:slim` + binários GoReleaser (cosign keyless + SLSA build-provenance) |
+| Distribuição | Docker GHCR `:full` (linux/amd64) / `:slim` (amd64+arm64) + binários GoReleaser; cosign keyless, SLSA build-provenance e SBOM SPDX atestado (imagem e por-binário) |
 | Owner/repo | `Martinez1991/quorum-sec-scan` |
 | Registry | `ghcr.io/martinez1991/quorum-sec-scan` |
 | Licença | Apache-2.0 |
 | Idioma da doc | pt-BR |
-| Data de revisão | 2026-06-27 |
+| Data de revisão | 2026-07-04 |
 | Status | Em revisão — pendente de respostas dos stakeholders (ver "Perguntas em aberto") |

@@ -13,8 +13,14 @@ versions pinned in [`Dockerfile.full`](Dockerfile.full):
 | syft | anchore/syft | Apache-2.0 | SBOM (used by grype) |
 | checkov | bridgecrewio/checkov | Apache-2.0 | MISCONFIG (IaC) |
 | kics | Checkmarx/kics | Apache-2.0 | MISCONFIG (IaC) |
+| terrascan | tenable/terrascan | Apache-2.0 | MISCONFIG (IaC) |
+| tfsec | aquasecurity/tfsec | Apache-2.0 | MISCONFIG (IaC, Terraform; emits AVD ids → auto-correlates with Trivy) |
+| regula | fugue/regula | Apache-2.0 | MISCONFIG (IaC, OPA-based) |
 | dockle | goodwithtech/dockle | Apache-2.0 | image hardening (CIS-DI) |
-| kubescape | kubescape/kubescape | Apache-2.0 | k8s posture |
+| kubescape | kubescape/kubescape | Apache-2.0 | k8s posture (K8S_POSTURE) |
+| polaris | FairwindsOps/polaris | Apache-2.0 | k8s posture (K8S_POSTURE) |
+| kube-score | zegl/kube-score | Apache-2.0 | k8s posture (K8S_POSTURE) |
+| conftest | open-policy-agent/conftest | Apache-2.0 | policy-as-code (runs your Rego from `./policy`) |
 
 The image also includes base OS packages from **Alpine Linux** and, for Checkov,
 a **Python** runtime plus Checkov's own dependency tree (various OSI licenses).
