@@ -24,7 +24,7 @@ FROM aquasec/trivy:${TRIVY_VERSION}@sha256:f5d0e600ecda7449e2a9b272805aef698631d
 FROM checkmarx/kics:${KICS_VERSION}-alpine@sha256:8b191adbd156038cfbc163fd1ab1b210c839bd9e065777287eadc8d267a60b9d AS kics
 
 # ── Build the quorum binary ──────────────────────────────────────────────────
-FROM golang:1.26-alpine AS build
+FROM golang:1.26-alpine@sha256:3ad57304ad93bbec8548a0437ad9e06a455660655d9af011d58b993f6f615648 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -35,7 +35,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
     -o /out/quorum ./cmd/quorum
 
 # ── Assemble the runtime image ───────────────────────────────────────────────
-FROM alpine:3.20
+FROM alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 ARG GRYPE_VERSION
 ARG SYFT_VERSION
 ARG DOCKLE_VERSION
