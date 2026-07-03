@@ -2,7 +2,7 @@
 
 Bem-vindo à documentação **enterprise** do **Quorum** (`quorum-sec-scan`) — uma ferramenta de
 **consensus security scanning** entregue como **CLI + imagens Docker**. Esta pasta descreve o produto
-**AS-IS na versão v0.2.3** (branch `main` como fonte de verdade), em português (pt-BR).
+**AS-IS na versão v0.7.4** (branch `main` como fonte de verdade), em português (pt-BR).
 
 > 📖 **O índice mestre completo é [`00-index.md`](00-index.md)** — lá estão as trilhas de leitura por
 > papel, o **Registro de Premissas** (A-01…A-21), o **Registro de Lacunas** (G-01…G-19), as
@@ -60,5 +60,5 @@ como tal (com justificativa e, quando útil, "proposta futura" separada):
 ---
 
 Convenção: arquivos seguem `NN-arquivo.md` (`00` índice, `99` checklists); cross-links são relativos
-dentro de `docs/`. Documentação descritiva do produto na v0.2.3 — para o produto em si, veja o
+dentro de `docs/`. Documentação descritiva do produto na v0.7.4 — para o produto em si, veja o
 [README principal](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md).
