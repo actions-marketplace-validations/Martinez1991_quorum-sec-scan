@@ -39,13 +39,16 @@ func (k kics) Run(ctx context.Context, target Target) ([]model.Finding, error) {
 	}
 	defer os.RemoveAll(outDir)
 
-	cmd := exec.CommandContext(ctx, "kics", "scan",
+	kargs := []string{
+		"scan",
 		"-p", target.Ref,
 		"--report-formats", "json",
 		"-o", outDir,
 		"--output-name", "kics",
 		"--no-progress",
-	)
+	}
+	kargs = append(kargs, extraArgs("kics")...)
+	cmd := exec.CommandContext(ctx, "kics", kargs...)
 	// KICS exits non-zero when it finds issues; that is not a failure. We rely
 	// on the presence of the report file to decide success.
 	runErr := cmd.Run()

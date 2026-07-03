@@ -253,6 +253,34 @@ suppressed finding is still reported as suppressed, never silently dropped.
 > coverage: keep the image current (newer Checkov ships more policies) and add a
 > custom [crosswalk](#customizing-the-crosswalk) so more rules correlate.
 
+### Passing extra arguments to a scanner
+
+Each adapter appends the value of `QUORUM_<SCANNER>_ARGS` to the tool's command
+line, so you can enable extra frameworks/checks — or connect Checkov to a
+platform to unlock enterprise policies — without changing Quorum. The variable
+is split shell-style (whitespace, honoring quotes).
+
+| Variable | Applies to |
+|----------|-----------|
+| `QUORUM_TRIVY_ARGS` | trivy |
+| `QUORUM_GRYPE_ARGS` | grype |
+| `QUORUM_CHECKOV_ARGS` | checkov |
+| `QUORUM_KICS_ARGS` | kics |
+| `QUORUM_DOCKLE_ARGS` | dockle |
+| `QUORUM_KUBESCAPE_ARGS` | kubescape |
+
+```bash
+# Unlock Prisma Cloud / Bridgecrew policies through the bundled OSS Checkov,
+# and scan extra frameworks:
+docker run --rm -v "$PWD:/work" \
+  -e QUORUM_CHECKOV_ARGS="--bc-api-key $PRISMA_API_KEY --repo-id org/repo --framework terraform,secrets" \
+  ghcr.io/martinez1991/quorum-sec-scan:full \
+  scan . --type repo --fail-on high
+```
+
+The args are operator-controlled (same trust level as the rest of the command);
+Quorum passes them through verbatim.
+
 - **SARIF** (primary) — uses `partialFingerprints` (`quorum/v1` = `sha256(correlationKey)`)
   so GitHub code scanning / DefectDojo dedupe the same finding across runs for
   free. `properties.detectedBy/detectionCount/confidence` carry the consensus.

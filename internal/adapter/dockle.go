@@ -27,7 +27,10 @@ func (dockle) Capabilities() []Capability {
 func (d dockle) Run(ctx context.Context, target Target) ([]model.Finding, error) {
 	// --exit-code 0 so a clean image vs. findings is distinguished by content,
 	// not exit status.
-	out, err := runCmd(ctx, "dockle", "-f", "json", "--exit-code", "0", target.Ref)
+	args := []string{"-f", "json", "--exit-code", "0"}
+	args = append(args, extraArgs("dockle")...)
+	args = append(args, target.Ref)
+	out, err := runCmd(ctx, "dockle", args...)
 	if err != nil {
 		return nil, err
 	}
