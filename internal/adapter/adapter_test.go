@@ -3,6 +3,7 @@ package adapter
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/quorum-sec/quorum/internal/model"
@@ -32,6 +33,25 @@ func TestSplitArgs(t *testing.T) {
 				t.Errorf("splitArgs(%q)[%d] = %q, want %q", c.in, i, got[i], c.want[i])
 			}
 		}
+	}
+}
+
+func TestRedactSecretText(t *testing.T) {
+	secret := "AKIAIOSFODNN7EXAMPLE"
+	in := "aws_key = " + secret
+	got := redactSecretText(in)
+	if strings.Contains(got, secret) {
+		t.Fatalf("raw secret leaked: %q", got)
+	}
+	if !strings.Contains(got, "…REDACTED…") {
+		t.Errorf("expected redaction marker, got %q", got)
+	}
+	if !strings.Contains(got, "aws_key = ") {
+		t.Errorf("context should survive, got %q", got)
+	}
+	// Short tokens are left intact (not secret-looking).
+	if redactSecretText("port = 8080") != "port = 8080" {
+		t.Errorf("short tokens should not be redacted")
 	}
 }
 

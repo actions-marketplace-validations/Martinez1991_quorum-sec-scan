@@ -64,7 +64,8 @@ func (s *Store) Put(key, value string) {
 	}
 	if b, err := json.MarshalIndent(snapshot, "", "  "); err == nil {
 		tmp := path + ".tmp"
-		if os.WriteFile(tmp, b, 0o644) == nil {
+		// 0o600: the cache is per-user data; no reason to be world-readable.
+		if os.WriteFile(tmp, b, 0o600) == nil {
 			_ = os.Rename(tmp, path)
 		}
 	}
