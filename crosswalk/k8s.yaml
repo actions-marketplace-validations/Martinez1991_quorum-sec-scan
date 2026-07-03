@@ -2,12 +2,12 @@
 # checks from different engines correlate. Hub: Kubescape control ids (stable,
 # documented C-#### ids), analogous to AVD for IaC misconfig.
 #
-# Mappings were DERIVED FROM REAL OUTPUT: kubescape + polaris run (via the
-# quorum:full image) against examples/k8s/deployment.yaml, then paired only where
-# both engines flag the same concept on the same resource (false split > false
-# merge). kube-score groups checks differently and did not fire on that manifest,
-# so it is not yet mapped — add its ids once verified on a manifest that triggers
-# them.
+# Mappings were DERIVED FROM REAL OUTPUT: kubescape + polaris + kube-score run
+# (via the quorum:full image) against manifests that trigger each check, then
+# paired only where the engines flag the same concept on the same resource
+# (false split > false merge). kube-score's grouped checks (container-resources =
+# cpu+memory, pod-probes = liveness+readiness) are intentionally left unmapped —
+# mapping a grouped check to a single canonical control would over-merge.
 schemaVersion: 1
 controls:
   - canonicalControl: C-0016
@@ -21,15 +21,17 @@ controls:
     category: privilege
     title: "Privileged container"
     ids:
-      kubescape: [C-0057]
-      polaris:   [runAsPrivileged]
+      kubescape:  [C-0057]
+      polaris:    [runAsPrivileged]
+      kube-score: [container-security-context-privileged]
 
   - canonicalControl: C-0013
     category: privilege
     title: "Non-root containers"
     ids:
-      kubescape: [C-0013]
-      polaris:   [runAsRootAllowed]
+      kubescape:  [C-0013]
+      polaris:    [runAsRootAllowed]
+      kube-score: [container-security-context-user-group-id]
 
   - canonicalControl: C-0270
     category: resource-management
@@ -63,8 +65,9 @@ controls:
     category: hardening
     title: "Immutable (read-only) container filesystem"
     ids:
-      kubescape: [C-0017]
-      polaris:   [notReadOnlyRootFilesystem]
+      kubescape:  [C-0017]
+      polaris:    [notReadOnlyRootFilesystem]
+      kube-score: [container-security-context-readonlyrootfilesystem]
 
   - canonicalControl: C-0055
     category: hardening
@@ -84,5 +87,6 @@ controls:
     category: network
     title: "Missing network policy"
     ids:
-      kubescape: [C-0260]
-      polaris:   [missingNetworkPolicy]
+      kubescape:  [C-0260]
+      polaris:    [missingNetworkPolicy]
+      kube-score: [pod-networkpolicy]

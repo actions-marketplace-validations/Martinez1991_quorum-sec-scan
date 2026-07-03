@@ -91,8 +91,7 @@ type kubeScoreObject struct {
 		Grade    int  `json:"grade"`
 		Skipped  bool `json:"skipped"`
 		Comments []struct {
-			Summary  string `json:"summary"`
-			Severity string `json:"severity"` // "critical" | "warning" | "ok"
+			Summary string `json:"summary"`
 		} `json:"comments"`
 	} `json:"checks"`
 }
@@ -106,36 +105,23 @@ func (k kubeScore) parse(data []byte, ver string) ([]model.Finding, error) {
 	for _, o := range objs {
 		res := model.Resource{Kind: o.TypeMeta.Kind, Name: o.ObjectMeta.Name, Namespace: o.ObjectMeta.Namespace}
 		for _, c := range o.Checks {
-			if c.Skipped {
+			// kube-score grades 1..10 (10 = ok); comments carry no severity, so
+			// a failing check is grade < 10 and severity is derived from the grade.
+			if c.Skipped || c.Grade >= 10 {
 				continue
 			}
-			worst := ""
 			summary := ""
-			for _, cm := range c.Comments {
-				switch cm.Severity {
-				case "critical":
-					worst = "critical"
-				case "warning":
-					if worst != "critical" {
-						worst = "warning"
-					}
-				default:
-					continue
-				}
-				if summary == "" {
-					summary = cm.Summary
-				}
-			}
-			if worst == "" {
-				continue // no failing comment (all ok)
+			if len(c.Comments) > 0 {
+				summary = c.Comments[0].Summary
 			}
 			out = append(out, model.Finding{
 				Type:           model.TypeK8sPosture,
 				Scanner:        "kube-score",
 				ScannerVersion: ver,
 				RuleID:         c.Check.ID,
-				Severity:       kubeScoreSeverity(worst),
+				Severity:       kubeScoreSeverity(c.Grade),
 				Title:          firstNonEmpty(c.Check.Name, summary, c.Check.ID),
+				Description:    summary,
 				Resource:       res,
 			})
 		}
@@ -143,11 +129,13 @@ func (k kubeScore) parse(data []byte, ver string) ([]model.Finding, error) {
 	return out, nil
 }
 
-func kubeScoreSeverity(s string) model.Severity {
-	switch s {
-	case "critical":
+// kubeScoreSeverity maps a kube-score grade (1 worst .. 10 ok) to the canonical
+// scale: kube-score emits CRITICAL≈1 and WARNING≈5.
+func kubeScoreSeverity(grade int) model.Severity {
+	switch {
+	case grade <= 3:
 		return model.SevHigh
-	case "warning":
+	case grade <= 7:
 		return model.SevMedium
 	default:
 		return model.SevLow

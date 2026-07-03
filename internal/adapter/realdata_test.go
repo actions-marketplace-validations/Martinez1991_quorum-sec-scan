@@ -183,6 +183,35 @@ func TestK8sCrosswalkConsensus(t *testing.T) {
 	}
 }
 
+// TestK8sThreeWayConsensus: kubescape + polaris + kube-score all flag "privileged
+// container" on the same workload → detectionCount 3 after the crosswalk.
+func TestK8sThreeWayConsensus(t *testing.T) {
+	res := model.Resource{Kind: "Deployment", Name: "bad-app", Namespace: "default"}
+	polC := res
+	polC.Address = "app"
+	ksC := res
+	ksC.Address = "app"
+	in := []model.Finding{
+		{Type: model.TypeK8sPosture, Scanner: "kubescape", RuleID: "C-0057", Severity: model.SevHigh, Title: "Privileged container", Resource: res},
+		{Type: model.TypeK8sPosture, Scanner: "polaris", RuleID: "runAsPrivileged", Severity: model.SevHigh, Title: "Should not be running as privileged", Resource: polC},
+		{Type: model.TypeK8sPosture, Scanner: "kube-score", RuleID: "container-security-context-privileged", Severity: model.SevHigh, Title: "The container is privileged", Resource: ksC},
+	}
+	merged := consensus.Merge(offlineCorrelator(t).Enrich(context.Background(), in))
+	var m *model.MergedFinding
+	for i := range merged {
+		if len(merged[i].Members) > 0 && merged[i].Members[0].CanonicalControl == "C-0057" {
+			m = &merged[i]
+			break
+		}
+	}
+	if m == nil {
+		t.Fatal("C-0057 not in merged output")
+	}
+	if m.DetectionCount != 3 {
+		t.Errorf("detectionCount = %d (%v), want 3 (kubescape+polaris+kube-score)", m.DetectionCount, m.DetectedBy)
+	}
+}
+
 // TestTerrascanCrosswalkConsensus: terrascan's AC_AWS_0210 (public ACL) must
 // crosswalk to AVD-AWS-0092 and merge with Trivy's native AVD finding on the
 // same S3 bucket → detectionCount 2. Locks the terrascan→AVD mapping.
