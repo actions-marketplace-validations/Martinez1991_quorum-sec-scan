@@ -21,6 +21,8 @@ ARG POLARIS_VERSION=10.2.0
 ARG KUBE_SCORE_VERSION=1.20.0
 ARG TFSEC_VERSION=1.28.14
 ARG TERRASCAN_VERSION=1.19.9
+ARG REGULA_VERSION=3.2.1
+ARG CONFTEST_VERSION=0.68.2
 
 # Pull prebuilt scanner binaries from their official images, PINNED BY DIGEST
 # (the tag is kept alongside for readability). Re-resolve digests when bumping a
@@ -51,6 +53,8 @@ ARG POLARIS_VERSION
 ARG KUBE_SCORE_VERSION
 ARG TFSEC_VERSION
 ARG TERRASCAN_VERSION
+ARG REGULA_VERSION
+ARG CONFTEST_VERSION
 
 RUN apk add --no-cache ca-certificates bash curl tar python3 py3-pip git docker-cli
 
@@ -144,6 +148,24 @@ RUN set -eux; \
     chmod +x /usr/local/bin/terrascan; \
     rm -f /tmp/terrascan.tgz /tmp/terrascan.sha; \
     terrascan init
+
+# Regula (OPA-based IaC misconfig, built-in rules) — tarball via checksums.txt.
+RUN set -eux; \
+    base="https://github.com/fugue/regula/releases/download/v${REGULA_VERSION}"; \
+    curl -sSfL -o /tmp/regula.tgz "${base}/regula_${REGULA_VERSION}_Linux_x86_64.tar.gz"; \
+    curl -sSfL -o /tmp/regula.sha "${base}/checksums.txt"; \
+    grep "regula_${REGULA_VERSION}_Linux_x86_64.tar.gz" /tmp/regula.sha | awk '{print $1"  /tmp/regula.tgz"}' | sha256sum -c -; \
+    tar -xzf /tmp/regula.tgz -C /usr/local/bin regula; \
+    chmod +x /usr/local/bin/regula; rm -f /tmp/regula.tgz /tmp/regula.sha
+
+# Conftest (OPA policy-as-code; runs YOUR Rego from ./policy) — via checksums.txt.
+RUN set -eux; \
+    base="https://github.com/open-policy-agent/conftest/releases/download/v${CONFTEST_VERSION}"; \
+    curl -sSfL -o /tmp/conftest.tgz "${base}/conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz"; \
+    curl -sSfL -o /tmp/conftest.sha "${base}/checksums.txt"; \
+    grep "conftest_${CONFTEST_VERSION}_Linux_x86_64.tar.gz" /tmp/conftest.sha | awk '{print $1"  /tmp/conftest.tgz"}' | sha256sum -c -; \
+    tar -xzf /tmp/conftest.tgz -C /usr/local/bin conftest; \
+    chmod +x /usr/local/bin/conftest; rm -f /tmp/conftest.tgz /tmp/conftest.sha
 
 # Checkov in an isolated venv.
 RUN python3 -m venv /opt/checkov && \
