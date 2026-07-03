@@ -21,3 +21,11 @@ controls:
       trivy:   [AVD-AZU-0011]
       checkov: [CKV_AZURE_44]
       kics:    ["8263f146-5e03-43e0-9cfe-db960d56d1e7"]     # Storage Account Not Using Latest TLS
+
+  - canonicalControl: AVD-AZU-0016        # Key Vault purge protection
+    category: data-protection
+    title: "Key Vault sem purge protection"
+    ids:
+      trivy:   [AVD-AZU-0016]
+      checkov: [CKV_AZURE_110]
+      regula:  [FG_R00227]   # Enable Soft Delete and Purge Protection

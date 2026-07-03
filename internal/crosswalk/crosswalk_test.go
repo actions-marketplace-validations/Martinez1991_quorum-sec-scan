@@ -97,6 +97,13 @@ func TestShippedCrosswalkResolves(t *testing.T) {
 		{"terrascan", "AC_GCP_0234", "AVD-GCP-0002"},                      // GCP uniform access
 		{"kics", "678fd659-96f2-454a-a2a0-c2571f83a4a3", "AVD-GCP-0070"},  // GCP RDP
 		{"kube-score", "container-security-context-privileged", "C-0057"}, // k8s privileged
+		{"terrascan", "AC_AWS_0160", "AVD-AWS-0065"},                      // KMS rotation
+		{"checkov", "CKV_AWS_36", "AVD-AWS-0016"},                         // CloudTrail log validation
+		{"regula", "FG_R00054", "AVD-AWS-0178"},                           // VPC flow logs
+		{"checkov", "CKV_AZURE_110", "AVD-AZU-0016"},                      // Key Vault purge protection
+		{"terrascan", "AC_GCP_0003", "AVD-GCP-0015"},                      // Cloud SQL SSL
+		{"polaris", "hostNetworkSet", "C-0041"},                           // k8s host network
+		{"polaris", "hostIPCSet", "C-0038"},                               // k8s host PID/IPC
 	}
 	for _, c := range cases {
 		r, ok := cw.Resolve(c.scanner, c.rule)

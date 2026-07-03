@@ -90,3 +90,24 @@ controls:
       kubescape:  [C-0260]
       polaris:    [missingNetworkPolicy]
       kube-score: [pod-networkpolicy]
+
+  - canonicalControl: C-0041
+    category: host-namespaces
+    title: "HostNetwork access"
+    ids:
+      kubescape: [C-0041]
+      polaris:   [hostNetworkSet]
+
+  - canonicalControl: C-0038
+    category: host-namespaces
+    title: "Host PID/IPC privileges"
+    ids:
+      kubescape: [C-0038]
+      polaris:   [hostPIDSet, hostIPCSet]
+
+  - canonicalControl: C-0046
+    category: capabilities
+    title: "Insecure capabilities"
+    ids:
+      kubescape: [C-0046]
+      polaris:   [insecureCapabilities]

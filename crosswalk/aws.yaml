@@ -144,3 +144,52 @@
     kics:      ["1dc73fb4-5b51-430c-8c5f-25dcf9090b02"]
     terrascan: [AC_AWS_0052]   # rdsBackupDisabled
     regula:    [FG_R00107]
+
+- canonicalControl: AVD-AWS-0065        # KMS customer key auto-rotation
+  category: encryption
+  title: "Chave KMS sem rotação automática"
+  ids:
+    trivy:     [AVD-AWS-0065]
+    checkov:   [CKV_AWS_7]
+    kics:      ["22fbfeac-7b5a-421a-8a27-7a2178bb910b"]   # CMK Rotation Disabled
+    terrascan: [AC_AWS_0160]                              # kmsKeyRotationDisabled
+    regula:    [FG_R00036]
+
+- canonicalControl: AVD-AWS-0015        # CloudTrail logs encrypted with CMK
+  category: encryption
+  title: "CloudTrail sem criptografia dos logs com CMK"
+  ids:
+    trivy:     [AVD-AWS-0015]
+    checkov:   [CKV_AWS_35]
+    kics:      ["5d9e3164-9265-470c-9a10-57ae454ac0c7"]   # CloudTrail Log Files Not Encrypted
+    terrascan: [AC_AWS_0033]                              # cloudTrailLogNotEncrypted
+    regula:    [FG_R00035]
+
+- canonicalControl: AVD-AWS-0016        # CloudTrail log file validation
+  category: integrity
+  title: "CloudTrail sem validação de integridade dos logs"
+  ids:
+    trivy:     [AVD-AWS-0016]
+    checkov:   [CKV_AWS_36]
+    kics:      ["52ffcfa6-6c70-4ea6-8376-d828d3961669"]   # CloudTrail Log File Validation Disabled
+    terrascan: [AC_AWS_0446]                              # cloudTrailLogValidationDisabled
+    regula:    [FG_R00027]
+
+- canonicalControl: AVD-AWS-0014        # CloudTrail enabled in all regions
+  category: logging
+  title: "CloudTrail não habilitado em todas as regiões"
+  ids:
+    trivy:     [AVD-AWS-0014]
+    checkov:   [CKV_AWS_67]
+    kics:      ["8173d5eb-96b5-4aa6-a71b-ecfa153c123d"]   # CloudTrail Multi Region Disabled
+    terrascan: [AC_AWS_0448]                              # cloudTrailMultiRegionEnabled
+
+- canonicalControl: AVD-AWS-0178        # VPC flow logs enabled
+  category: logging
+  title: "VPC sem flow logs habilitados"
+  ids:
+    trivy:     [AVD-AWS-0178]
+    checkov:   [CKV2_AWS_11]
+    kics:      ["f83121ea-03da-434f-9277-9cd247ab3047"]   # VPC FlowLogs Disabled
+    terrascan: [AC_AWS_0369]                              # vpcFlowLogsNotEnabled
+    regula:    [FG_R00054]
