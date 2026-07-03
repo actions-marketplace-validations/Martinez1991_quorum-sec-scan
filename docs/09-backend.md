@@ -1,15 +1,16 @@
 # Backend
 
-O "backend" do **Quorum** (v0.2.3) é o conjunto de pacotes Go que compõem a CLI/Docker.
+O "backend" do **Quorum** (v0.7.4) é o conjunto de pacotes Go que compõem a CLI/Docker.
 Não existe servidor de aplicação, processo de longa duração (daemon) nem API HTTP: o backend
 é uma biblioteca de pacotes `internal/*` orquestrada por um binário de linha de comando
 (`cmd/quorum`). Cada execução de `quorum scan` é um processo efêmero que faz fan-out de
-scanners externos (trivy, grype, checkov, kics, dockle, kubescape), normaliza tudo para o
-modelo canônico `model.Finding`, resolve aliases de vulnerabilidade, correlaciona findings
-equivalentes, calcula um score de consenso e emite um relatório SARIF/JSON/XML. O princípio
-de design que permeia todo o código é **"false split > false merge"** (preferir nunca fundir
-dois findings distintos a fundir incorretamente dois findings diferentes) e **"0 findings is
-not proof of safety"** (ausência de resultados nunca equivale a segurança comprovada).
+**12 scanners externos** (trivy, grype, checkov, kics, dockle, kubescape, polaris, kube-score,
+terrascan, tfsec, regula, conftest), normaliza tudo para o modelo canônico `model.Finding`,
+resolve aliases de vulnerabilidade, correlaciona findings equivalentes, calcula um score de
+consenso e emite um relatório SARIF/JSON/XML (opcionalmente também métricas Prometheus). O
+princípio de design que permeia todo o código é **"false split > false merge"** (preferir nunca
+fundir dois findings distintos a fundir incorretamente dois findings diferentes) e **"0 findings
+is not proof of safety"** (ausência de resultados nunca equivale a segurança comprovada).
 
 Este documento mapeia o template enterprise de "Backend" (Camadas, Serviços, Repositories,
 Controllers, Middlewares, Workers, Jobs, Cache, Fila/Mensageria) sobre a realidade do código.
@@ -18,6 +19,8 @@ neste produto, o item é marcado como **N/A** com justificativa técnica.
 
 Documentos relacionados: [Arquitetura](04-arquitetura.md) · [Modelo de dados](05-modelo-de-dados.md)
 · [CLI / Comandos](06-interfaces-cli-e-formatos.md) · este arquivo é a referência canônica do código Go.
+
+> Revisão: 2026-07-04 · versão de referência: **v0.7.4**.
 
 ---
 
@@ -32,7 +35,7 @@ flowchart TD
     subgraph CLI["Camada de Entrada (Controllers) — cmd/quorum"]
         MAIN[main.go]
         ROOT[root.go<br/>cobra root + list-scanners]
-        SCAN[scan.go<br/>comando scan]
+        SCAN[scan.go<br/>comando scan + guardas de DoS]
     end
 
     subgraph APP["Camada de Aplicação / Orquestração"]
@@ -45,11 +48,11 @@ flowchart TD
         ALIAS[alias<br/>resolução CVE/GHSA]
         CW[crosswalk<br/>rule -> controle canônico]
         FILT[filter<br/>baseline + min-severity]
-        REP[report<br/>SARIF/JSON/XML]
+        REP[report<br/>SARIF/JSON/XML + métricas]
     end
 
     subgraph GW["Camada de Gateways (Repositories)"]
-        AD[adapter<br/>wrappers dos scanners CLI]
+        AD[adapter<br/>wrappers dos 12 scanners CLI]
         CACHE[cache<br/>KV em arquivo JSON]
         OSV[alias/osv<br/>cliente OSV.dev HTTP]
     end
@@ -60,9 +63,9 @@ flowchart TD
         PURL[purl<br/>identidade de pacote]
     end
 
-    EXT[(Scanners OSS<br/>trivy/grype/checkov/<br/>kics/dockle/kubescape)]
+    EXT[(Scanners OSS<br/>trivy/grype/checkov/kics/<br/>dockle/kubescape/polaris/<br/>kube-score/terrascan/tfsec/<br/>regula/conftest)]
     NET[(OSV.dev API)]
-    FS[(Filesystem:<br/>cache, crosswalk YAML,<br/>.quorumignore, output)]
+    FS[(Filesystem:<br/>cache, crosswalk YAML,<br/>policy Rego, .quorumignore,<br/>output, metrics)]
 
     MAIN --> ROOT --> SCAN
     SCAN --> ORCH
@@ -76,6 +79,7 @@ flowchart TD
     OSV --> NET
     CACHE --> FS
     CW --> FS
+    REP --> FS
     SCAN -.modelo compartilhado.-> MODEL
     CORR & CONS & FILT & REP & AD --> MODEL
     AD & CONS --> SEV
@@ -86,9 +90,9 @@ flowchart TD
 
 | Camada | Pacote(s) | Responsabilidade | Depende de |
 | --- | --- | --- | --- |
-| Entrada (Controllers) | `cmd/quorum` | Parsing de flags (cobra), resolução de tipo de alvo, montagem das dependências, exit codes | toda a camada de aplicação/serviços |
+| Entrada (Controllers) | `cmd/quorum` | Parsing de flags (cobra), validação/inferência de alvo, guardas de DoS (tamanho de alvo, argument injection), montagem das dependências, exit codes | toda a camada de aplicação/serviços |
 | Aplicação / Orquestração | `internal/orchestrator` | Selecionar adapters, fan-out paralelo, timeout/probe, coletar findings, disparar enrich+consensus | adapter, correlate, consensus, model |
-| Serviços de domínio | `correlate`, `consensus`, `alias`, `crosswalk`, `filter`, `report` | Lógica de negócio: identidade, score, resolução de aliases/controles, supressão, serialização | model, severity, purl, cache, osv |
+| Serviços de domínio | `correlate`, `consensus`, `alias`, `crosswalk`, `filter`, `report` | Lógica de negócio: identidade, score, resolução de aliases/controles, supressão, serialização (relatório + métricas) | model, severity, purl, cache, osv |
 | Gateways (Repositories) | `adapter`, `cache`, `alias/osv` | Acesso a recursos externos: processos CLI, arquivo de cache, HTTP OSV | model, severity, purl |
 | Núcleo / utilitários | `model`, `severity`, `purl` | Tipos canônicos e funções puras sem efeitos colaterais | nada (model é folha) |
 
@@ -115,14 +119,15 @@ sequenceDiagram
     participant R as report
 
     U->>C: quorum scan <target> [flags]
-    C->>C: resolveTargetType / Parse(fail-on,min-sev)
+    C->>C: validateTargetRef / resolveTargetType / checkTargetSize
+    C->>C: Parse(fail-on,min-sev) / valida log-format
     C->>C: LoadBaseline / crosswalk.Load / cache.Open
     C->>C: correlate.New(alias.New(cache,osv), crosswalk)
     C->>O: orchestrator.Run(ctx, target, Options)
     par fan-out paralelo
         O->>A: probe Version() (timeout 60s)
         A-->>O: ran|skipped|unavailable|error|timeout
-        O->>A: Run() (timeout = --timeout)
+        O->>A: Run() (timeout = --timeout, output com cap)
         A-->>O: []model.Finding
     end
     O->>E: Enrich(ctx, allFindings)
@@ -132,21 +137,23 @@ sequenceDiagram
     K-->>O: []MergedFinding (score + ordenação)
     O-->>C: Result{Runs, Findings, Merged}
     C->>F: filter.Apply(min-severity, baseline)
-    C->>R: report.Write(SARIF|JSON|XML)
+    C->>R: report.Write(SARIF|JSON|XML) [+ WriteMetrics]
     C->>U: relatório + summary + exit code (0/1/2)
 ```
 
 Etapas em prosa:
 
-1. **Controller** (`scan.go`) valida flags, infere o tipo de alvo, carrega baseline/crosswalk/cache
-   e injeta as dependências no `Correlator`.
+1. **Controller** (`scan.go`) valida flags, rejeita alvos maliciosos (prefixo `-`), aplica o cap
+   de tamanho de alvo, infere o tipo de alvo, carrega baseline/crosswalk/cache e injeta as
+   dependências no `Correlator`.
 2. **Orchestrator** seleciona os adapters que suportam o alvo, executa cada um numa goroutine,
-   faz a *version probe* e a execução com timeout, e coleta os `Finding` canônicos.
-3. **Correlate** enriquece (resolve aliases para VULN, controles para MISCONFIG/K8S) e estampa
-   `CorrelationKey` + `Fingerprint`.
+   faz a *version probe* e a execução com timeout (e cap de stdout), e coleta os `Finding` canônicos.
+3. **Correlate** enriquece (resolve aliases para VULN, controles para MISCONFIG/K8S_POSTURE/
+   IMG_HARDENING) e estampa `CorrelationKey` + `Fingerprint`.
 4. **Consensus** agrupa por `CorrelationKey` e calcula `Confidence`/`DetectionCount`.
 5. **Filter** aplica `--min-severity` e o baseline `.quorumignore`.
-6. **Report** serializa; o controller decide o exit code via `--fail-on`.
+6. **Report** serializa o relatório e, se `--metrics` foi passado, escreve as métricas Prometheus;
+   o controller decide o exit code via `--fail-on`.
 
 ---
 
@@ -186,11 +193,16 @@ Arquivos: `correlate.go` (enriquecimento) e `key.go` (chave determinística).
 | --- | --- |
 | `VULN` | `VULN\|<VULNID maiúsculo>\|<name@version do PURL>` |
 | `MISCONFIG` | `MISCONFIG\|<basename do arquivo>\|<tipo do recurso>\|<controle>` |
-| `K8S_POSTURE` | `K8S\|<ns/kind/name>\|<container/address>\|<controle>` |
+| `K8S_POSTURE` | `K8S\|<ns/kind/name>\|<controle>` |
 | `IMG_HARDENING` | `IMGH\|<controle>` |
 | `SECRET` | `SECRET\|<path normalizado>\|<linha>\|<ruleId>` |
 | outros | `OTHER\|<scanner>\|<title>` |
 
+- Nota de granularidade cross-engine: a chave `MISCONFIG` usa **basename + tipo do recurso +
+  controle** (engines discordam do caminho e da identidade do recurso); a chave `K8S_POSTURE`
+  usa **objeto (ns/kind/name) + controle**, deliberadamente **sem o container**, porque kubescape
+  reporta no nível do workload e polaris por container — incluir o container bloquearia o consenso
+  entre engines (documentado em `key.go`).
 - `Fingerprint(key) = sha256(key)` em hex — é a `partialFingerprints["quorum/v1"]` no SARIF.
 - `controlKey` prefere o controle canônico resolvido; quando *unmapped*, usa
   `UNMAPPED:<scanner>:<ruleId>` para **nunca** fundir silenciosamente findings distintos.
@@ -205,11 +217,22 @@ Arquivo: `consensus.go`. Expõe `Merge([]Finding) []MergedFinding`.
 - **Fórmula de confiança** (DESIGN §9), pesos: contagem `0.35`, diversidade `0.25`,
   severidade `0.25`, autoritativa `0.15`.
   - contagem: `log(1+n)/log(5)` — retornos decrescentes.
-  - diversidade: famílias de engine distintas (`scannerCategory`: sca, iac, k8s, hardening);
-    1 família ≈ 0.33, 2 ≈ 0.66, 3+ = 1.0 — *dois engines diferentes valem mais que dois iguais*.
+  - diversidade: famílias de engine distintas (`scannerCategory`: **sca, iac, k8s, hardening,
+    policy**); 1 família ≈ 0.33, 2 ≈ 0.66, 3+ = 1.0 — *dois engines diferentes valem mais que
+    dois iguais*.
   - autoritativa: 1.0 se `Confirmed` ou se for CVE com CVSS > 0.
 - Ordena por `(severidade, confidence, detectionCount, correlationKey)` descendente para saída
   estável e útil.
+
+Mapa `scannerCategory` atual (12 scanners → 5 famílias):
+
+| Família | Scanners |
+| --- | --- |
+| `sca` | trivy, grype |
+| `iac` | checkov, kics, terrascan, tfsec, regula |
+| `k8s` | kubescape, polaris, kube-score |
+| `hardening` | dockle |
+| `policy` | conftest |
 
 ### 3.4 `internal/alias` — serviço de resolução de identificadores
 
@@ -221,8 +244,8 @@ Arquivos: `resolver.go` (cadeia) e `osv.go` (cliente OSV.dev).
   3. arbitragem OSV.dev (`osvSource`).
 - **Nunca retorna erro**: degrada graciosamente para o melhor id disponível em falha de rede.
 - `--offline` passa `osv = nil`, desligando a camada 3 (usa só aliases locais + cache).
-- `OSVClient` tem retry com backoff exponencial (`MaxRetries=2`, `Backoff=200ms`), timeout HTTP
-  de 8s, e classifica falhas como *retryable* (rede, 429, 5xx) ou não.
+- `OSVClient` tem retry com backoff exponencial, timeout HTTP e classifica falhas como
+  *retryable* (rede, 429, 5xx) ou não.
 
 ### 3.5 `internal/crosswalk` — serviço de mapeamento de controles
 
@@ -234,6 +257,18 @@ Arquivo: `crosswalk.go`. Carrega `*.yaml`/`*.yml` de um diretório e indexa
   marca `Unmapped` ("never guess a match", DESIGN §6).
 - O diretório default é `./crosswalk` com fallback automático para `/opt/quorum/crosswalk`
   (bundle da imagem Docker), via `resolveCrosswalkDir` em `scan.go`.
+- **Consenso ativado além de SCA**: os mapeamentos são **derivados de output real** dos scanners
+  (aplicando "false split > false merge"). O bundle inclui:
+  - `crosswalk/aws.yaml`, `azure.yaml`, `gcp.yaml` — hub **AVD**; cobre S3/IAM/EBS/SG/RDS/KMS/
+    CloudTrail/VPC-flow-logs (AWS), Storage/Key Vault (Azure), bucket/firewall/SQL (GCP).
+  - `crosswalk/k8s.yaml` — hub **C-####** do kubescape; correlaciona kubescape × polaris ×
+    kube-score em controles como privilege-escalation, privileged, non-root, limites de cpu/mem,
+    probes, read-only-fs, linux-hardening, automount de service account, network-policy,
+    host-network, host-PID/IPC, capabilities e secrets.
+  - **tfsec** auto-correlaciona com **trivy** sem crosswalk: emite AVD nativo (extrai `AVD-<PROV>-<n>`
+    do link e o grava em `CanonicalControl`). Ver `tfsec.go`.
+  - **RBAC** segue *single-engine* (o RBAC do kubescape exige contexto de cluster; documentado
+    como limitação, não fundido a outros engines).
 
 ### 3.6 `internal/filter` — serviço de pós-processamento/gating
 
@@ -248,11 +283,18 @@ Arquivo: `filter.go`. Aplica corte de severidade mínima e baseline antes de rep
 
 ### 3.7 `internal/report` — serviço de serialização
 
-Arquivos: `report.go` (despacho de formato), `sarif.go`, `json.go`, `xml.go`.
+Arquivos: `report.go` (despacho de formato), `sarif.go`, `json.go`, `xml.go`, `metrics.go`.
 
 - `Write(w, res, format)` despacha para SARIF (primário), JSON ou XML.
 - `ParseFormat` valida `--format`.
 - SARIF carrega `partialFingerprints["quorum/v1"]` derivado do `Fingerprint`.
+- **`WriteMetrics(w, res)`** (`metrics.go`) emite o resultado no **formato texto do Prometheus**,
+  próprio para o *textfile collector* do node_exporter ou um Pushgateway — telemetria exportável
+  para uma CLI sem processo de longa duração a ser raspado. Séries emitidas:
+  `quorum_scan_duration_seconds`, `quorum_scanner_up{scanner,status}`,
+  `quorum_scanner_findings{scanner}`, `quorum_scanner_duration_seconds{scanner}`,
+  `quorum_findings_after_consensus`, `quorum_findings_total{severity}` e
+  `quorum_multi_detected`. Acionada pela flag `--metrics <arquivo>` (ver §5.1).
 
 ---
 
@@ -263,7 +305,7 @@ um recurso externo persistente ou de I/O) é desempenhado por três gateways:
 
 | Gateway | Pacote | Recurso externo | Padrão |
 | --- | --- | --- | --- |
-| Adapters de scanner | `internal/adapter` | Processos CLI (trivy, grype, ...) | Interface + Registry + `exec.CommandContext` |
+| Adapters de scanner | `internal/adapter` | Processos CLI (12 scanners) | Interface + Registry + `exec.CommandContext` |
 | Cache de aliases | `internal/cache` | Arquivo JSON em disco | KV store com flush atômico |
 | Cliente OSV | `internal/alias/osv.go` | API HTTP OSV.dev | HTTP client com retry/backoff |
 
@@ -293,8 +335,28 @@ type Adapter interface {
 - **Contract tests**: cada adapter tem teste de contrato contra fixtures em
   `internal/adapter/testdata` (ver `adapter_test.go`, `realdata_test.go`).
 
-Adapters registrados: `trivy`, `grype` (família **sca**); `checkov`, `kics` (**iac**);
-`kubescape` (**k8s**); `dockle` (**hardening**).
+Adapters registrados (12): `trivy`, `grype` (família **sca**); `checkov`, `kics`, `terrascan`,
+`tfsec`, `regula` (**iac** / MISCONFIG); `kubescape`, `polaris`, `kube-score` (**k8s** /
+K8S_POSTURE); `dockle` (**hardening** / IMG_HARDENING); `conftest` (**policy** — policy-as-code).
+
+Notas por adapter relevantes ao backend:
+
+- **`conftest`** não tem regras embutidas: avalia **o SEU Rego** (em `./policy` por padrão, ou via
+  `QUORUM_CONFTEST_ARGS="--policy <dir>"`). Sem políticas ele erra e o scanner é reportado como
+  `error` — esperado, pois policy-as-code é *opt-in*.
+- **`tfsec`** deriva o AVD do link e o grava em `CanonicalControl`, correlacionando com trivy sem
+  crosswalk.
+- **`kubescape`** escreve o relatório em arquivo temporário (`--output`) e trata exit não-zero com
+  relatório válido como sucesso.
+
+#### Helpers compartilhados do pacote (`adapter.go`)
+
+| Helper | Papel |
+| --- | --- |
+| `maxOutputBytes()` / `capWriter` | Cap de DoS no stdout do scanner. `runCmd` bufferiza no `capWriter` (default `512 MiB`, `defaultMaxOutputBytes`, override por `QUORUM_MAX_OUTPUT_BYTES`); se estourar, aborta com erro em vez de OOM. O `capWriter` continua retornando `len(p)` para não travar o pipe do processo filho, marcando `over` e detectando o truncamento após o run. |
+| `extraArgs(name)` / `splitArgs(s)` | Passthrough de argumentos por scanner via env `QUORUM_<NAME>_ARGS` (ex.: `QUORUM_CHECKOV_ARGS="--bc-api-key <key>"` destrava políticas Prisma Cloud/Bridgecrew; `QUORUM_CONFTEST_ARGS="--policy <dir>"`). `splitArgs` faz split shell-like (respeita aspas simples/duplas, sem expansão de variável). Valor é controlado pelo operador — mesmo nível de confiança das flags. Aplicado por **todos** os adapters. |
+| `redactSecretText(s)` | Redação de segredos: mascara tokens longos (`[A-Za-z0-9+/=_-]{12,}`) preservando os 4 primeiros caracteres + `…REDACTED…`. Usado pelo `trivy` para carregar o contexto (linha) de um `SECRET` sem vazar o valor (`"matched (redacted): " + redactSecretText(s.Match)`). |
+| `runCmd` / `toolVersion` | Execução de processo e version probe (descritos acima). |
 
 ### 4.2 Cache como repository
 
@@ -302,8 +364,9 @@ Adapters registrados: `trivy`, `grype` (família **sca**); `checkov`, `kics` (**
 deliberada para dar idempotência/velocidade à resolução de aliases **sem trazer um banco CGO**.
 
 - `Open(path)` carrega; arquivo ausente/corrompido vira cache vazio (nunca quebra um scan).
-- `Put` escreve com **rename atômico** (`.tmp` → destino) e cria diretórios pais sob demanda;
-  erros de flush são **engolidos de propósito** (cache é otimização, não fonte de falha).
+- `Put` escreve com **rename atômico** (`.tmp` → destino, perm `0600`) e cria diretórios pais sob
+  demanda; erros de flush são **engolidos de propósito** (cache é otimização, não fonte de falha).
+  O arquivo carrega um `schemaVersion` para invalidação de formato.
 - Seguro para uso concorrente (`sync.RWMutex`) — relevante porque os adapters rodam em paralelo
   e compartilham o resolver.
 - Caminho default: `~/.cache/quorum/aliases.json` (via `os.UserCacheDir`), configurável por `--cache`.
@@ -311,7 +374,8 @@ deliberada para dar idempotência/velocidade à resolução de aliases **sem tra
 ### 4.3 Cliente OSV como repository remoto
 
 `internal/alias/osv.go` é o gateway HTTP para OSV.dev (`GET /v1/vulns/<id>`), o "árbitro de
-última instância" da cadeia de aliases. Detalhes em §3.4.
+última instância" da cadeia de aliases. O `id` é validado e passa por `url.PathEscape` antes da
+requisição. Detalhes em §3.4.
 
 ---
 
@@ -324,7 +388,7 @@ chamadas aos serviços, monta dependências e define exit codes.
 | --- | --- |
 | `main.go` | Entry point; executa o root, imprime erro e sai com **exit 2** em falha de uso/runtime |
 | `root.go` | Define o comando raiz `quorum` (cobra) e o subcomando `list-scanners` |
-| `scan.go` | Define o comando `scan`, faz wiring de todas as dependências e roda o pipeline |
+| `scan.go` | Define o comando `scan`, valida/guarda o alvo, faz wiring de todas as dependências e roda o pipeline |
 
 ### 5.1 Comandos
 
@@ -332,13 +396,23 @@ chamadas aos serviços, monta dependências e define exit codes.
   `--type` (image|repo|k8s, inferido se omitido), `--scanners`, `--format/-f` (sarif|json|xml),
   `--output/-o`, `--fail-on`, `--min-severity`, `--baseline` (`.quorumignore`),
   `--crosswalk` (`./crosswalk` + fallback `/opt/quorum/crosswalk`), `--cache`,
-  `--timeout` (default `5m`), `--offline`, `--quiet/-q`.
+  `--metrics <arquivo>` (escreve métricas Prometheus textfile), `--log-format` (`text`|`json`,
+  formato do log de progresso em stderr), `--timeout` (default `5m`), `--offline`, `--quiet/-q`.
 - **`list-scanners`**: lista adapters registrados e suas capacidades (`Capabilities().Type`).
 
-### 5.2 Inferência de alvo
+Além das flags, o comportamento é ajustável por **variáveis de ambiente** (nível de confiança do
+operador): `QUORUM_<NAME>_ARGS` (passthrough por scanner, §4.1), `QUORUM_MAX_OUTPUT_BYTES` (cap de
+stdout, default 512 MiB), `QUORUM_MAX_TARGET_BYTES` (cap de tamanho de alvo em disco, default
+20 GiB; `0` desativa).
 
-`resolveTargetType`: se `--type` omitido, um caminho existente em disco → `repo`; senão →
-`image`. Aceita aliases (`fs`/`dir` → repo; `kubernetes`/`manifests` → k8s).
+### 5.2 Inferência e validação de alvo
+
+- `validateTargetRef`: recusa alvo iniciando com `-` (evita *argument injection* num scanner
+  downstream; oriente `./-name` para um caminho literal).
+- `checkTargetSize`: para alvos `repo`/`k8s`, faz um walk que **para assim que** o cap
+  (`QUORUM_MAX_TARGET_BYTES`, default 20 GiB) é cruzado; alvos `image` são pulados.
+- `resolveTargetType`: se `--type` omitido, um caminho existente em disco → `repo`; senão →
+  `image`. Aceita aliases (`fs`/`dir` → repo; `kubernetes`/`manifests` → k8s).
 
 ### 5.3 Exit codes (contrato de gating)
 
@@ -348,11 +422,15 @@ chamadas aos serviços, monta dependências e define exit codes.
 | `1` | Gate disparado — finding ≥ `--fail-on` | `os.Exit(1)` em `runScan` |
 | `2` | Erro de uso/runtime | `os.Exit(2)` em `main.go` |
 
-### 5.4 Saída de progresso e summary
+### 5.4 Saída de progresso, summary e artefatos
 
-O controller injeta um `Logf` que escreve em **stderr** com prefixo `[quorum]` (silenciável por
-`--quiet`), e imprime um summary humano (status por scanner, contagem por severidade,
-multi-detectados, tempo) — sempre encerrando com *"0 findings is not proof of safety"*.
+- O controller injeta um `Logf` que escreve em **stderr** (silenciável por `--quiet`) em dois
+  formatos: `text` (prefixo `[quorum]`) ou `json` (linha `{ts,level,msg}`), conforme `--log-format`.
+- Imprime um summary humano (status por scanner, contagem por severidade, multi-detectados, tempo)
+  — sempre encerrando com *"0 findings is not proof of safety"*.
+- `--output` é normalizado com `filepath.Clean` e gravado com perm **`0600`** (pode carregar
+  detalhe sensível de findings). O arquivo de `--metrics` é gravado com **`0644`** (contagens não
+  sensíveis, feitas para serem raspadas).
 
 ---
 
@@ -365,11 +443,12 @@ mecanismos da CLI/runtime Go:
 | Papel típico de middleware | Equivalente no Quorum |
 | --- | --- |
 | Autenticação/autorização | N/A — sem contas/usuários (ferramenta local de CI) |
-| Logging de requisição | `Logf` injetado pelo controller (stderr, `[quorum]`) |
+| Logging de requisição | `Logf` injetado pelo controller (stderr, `text`/`json` via `--log-format`) |
 | Timeout/cancelamento | `context.Context` propagado; `context.WithTimeout` por scanner e na probe |
 | Tratamento de erro central | `runCmd`/`toolVersion` foldam stderr; `main.go` centraliza exit 2 |
 | Recuperação de panic | Não há `recover` global; panics são erros de programação (ex.: registro duplicado) |
 | Rate limiting | Parcial — backoff/retry no cliente OSV (`osv.go`) |
+| Proteção contra abuso/DoS | `validateTargetRef` (argument injection), `checkTargetSize` e `capWriter` (caps de tamanho) |
 
 ---
 
@@ -383,7 +462,7 @@ flowchart LR
     R[orchestrator.Run] -->|wg.Add por adapter| G1[goroutine: trivy]
     R --> G2[goroutine: grype]
     R --> G3[goroutine: checkov]
-    R --> Gn[goroutine: ...]
+    R --> Gn[goroutine: ... até 12]
     G1 -->|mu.Lock| AGG[(slice all + Runs)]
     G2 --> AGG
     G3 --> AGG
@@ -398,8 +477,8 @@ Mecânica (em `orchestrator.go`):
 - Cada worker (`runOne`) faz: `Supports` → version probe com timeout (`ProbeTime`, 60s default)
   → `Run` com timeout (`PerScannerTime` = `--timeout`) → classifica status.
 - O `context.Context` flui do controller; cada worker deriva sub-contextos com `WithTimeout` e
-  cancela ao final (`defer cancel`).
-- Não há limite explícito de paralelismo (concorrência = número de adapters suportados, hoje ≤ 6).
+  cancela ao final (`cancelVer()` / `defer cancel`).
+- Não há limite explícito de paralelismo (concorrência = número de adapters suportados, hoje ≤ 12).
 
 Checklist de garantias de concorrência:
 
@@ -407,6 +486,7 @@ Checklist de garantias de concorrência:
 - [x] Cache de aliases seguro para concorrência (`cache.Store` com `RWMutex`).
 - [x] Timeout por scanner e por probe isolados via `context`.
 - [x] Resultados ordenados deterministicamente após o `wg.Wait` (`sort.Slice` em `Runs`).
+- [x] Cap de stdout por scanner (`capWriter`) para não OOM sob output patológico.
 - [ ] Limite configurável de paralelismo (não existe — ver Premissas / proposta futura).
 
 ---
@@ -417,8 +497,8 @@ Checklist de garantias de concorrência:
 processo. O Quorum é *one-shot*: um processo por invocação, que termina ao emitir o relatório.
 
 O agendamento, quando desejado, é **externo** ao backend: GitHub Actions agenda/dispara a CLI
-(via `action.yml` composite ou imagem `:full`). Pré-aquecimentos como o cache do banco do grype
-acontecem em **build time** da imagem Docker, não como job de runtime.
+(via `action.yml` composite ou imagem `:full`/`:slim`). Pré-aquecimentos como o cache do banco do
+grype acontecem em **build time** da imagem Docker, não como job de runtime.
 
 > Proposta futura (claramente separada): um modo `--watch` ou integração com agendadores
 > externos poderia ser adicionado sem alterar o núcleo, mas **não existe hoje**.
@@ -431,18 +511,18 @@ A única camada de cache é o **cache de aliases** (`internal/cache`), detalhado
 
 | Aspecto | Valor |
 | --- | --- |
-| Backend | Arquivo JSON (`map[string]string`) |
+| Backend | Arquivo JSON (`map[string]string` + `schemaVersion`) |
 | Chave / valor | id de vuln → id canônico (CVE preferido) |
 | Localização default | `~/.cache/quorum/aliases.json` (`os.UserCacheDir`) |
 | Flag | `--cache <path>` |
-| Escrita | Atômica (`.tmp` + `os.Rename`), erros engolidos |
+| Escrita | Atômica (`.tmp` + `os.Rename`), perm `0600`, erros engolidos |
 | Concorrência | `sync.RWMutex` |
-| Invalidação | Não há TTL/expiração — entradas são consideradas estáveis (id canônico não muda) |
+| Invalidação | Sem TTL; `schemaVersion` invalida em mudança de formato (id canônico não muda) |
 | Tolerância a falha | Arquivo ausente/corrompido → cache vazio, scan prossegue |
 
 Não há cache de resultados de scan, cache HTTP do OSV além desse KV, nem cache em memória
-distribuído. O pré-cache do banco do **grype** é um artefato da imagem `:full` (build time),
-não um cache gerenciado pelo backend Go.
+distribuído. O pré-cache do banco do **grype** é um artefato da imagem `:full` (build time,
+com `GRYPE_DB_VALIDATE_AGE=false` para não expirar), não um cache gerenciado pelo backend Go.
 
 ---
 
@@ -452,7 +532,7 @@ não um cache gerenciado pelo backend Go.
 assíncrona entre processos. A justificativa técnica:
 
 - O Quorum é um processo único, *stateless* e efêmero; toda a coordenação interna usa
-  primitivas in-process do Go (goroutines + `WaitGroup` + `Mutex` + `channel` no `sleepCtx`).
+  primitivas in-process do Go (goroutines + `WaitGroup` + `Mutex` + `context`).
 - O modelo de execução é fan-out/fan-in síncrono dentro de uma única invocação — não há
   produtor/consumidor desacoplado nem necessidade de durabilidade de mensagem.
 - A "mensageria" entre estágios é simplesmente a passagem de slices `[]model.Finding` em memória
@@ -472,21 +552,21 @@ Tabela de referência rápida (uma linha por pacote), fiel ao código lido:
 | `model` | Núcleo | Tipos canônicos `Finding`/`MergedFinding`, `Severity` (com `Rank`), `Resource`, `Location` | `model.go` | — (folha) |
 | `severity` | Utilitário | Normalização de severidade (de label, CVSS, Dockle), `Max`, `AtLeast`, `Parse` | `severity.go` | model |
 | `purl` | Utilitário | Build/extração de identidade de pacote (`name@version`) para a chave VULN | `purl.go` | — |
-| `adapter` | Repository/Gateway | Interface `Adapter` + registry + `runCmd`/`toolVersion`; um arquivo por scanner com parser | `adapter.go`, `trivy.go`, `grype.go`, `checkov.go`, `kics.go`, `dockle.go`, `kubescape.go` | model, severity, purl |
-| `cache` | Repository (cache) | KV persistente em JSON com flush atômico e thread-safe | `store.go` | — |
-| `alias` | Serviço + gateway | Cadeia de resolução de id (aliases→cache→OSV); cliente OSV HTTP | `resolver.go`, `osv.go` | cache |
-| `crosswalk` | Serviço | Mapeia `scanner\|ruleID` → controle canônico (YAML) | `crosswalk.go` | yaml.v3 |
+| `adapter` | Repository/Gateway | Interface `Adapter` + registry + `runCmd`/`toolVersion` + helpers (`capWriter`/`maxOutputBytes`, `extraArgs`/`splitArgs`, `redactSecretText`); um arquivo por scanner com parser | `adapter.go`, `trivy.go`, `grype.go`, `checkov.go`, `kics.go`, `dockle.go`, `kubescape.go`, `polaris.go`, `kubescore.go`, `terrascan.go`, `tfsec.go`, `regula.go`, `conftest.go` | model, severity, purl |
+| `cache` | Repository (cache) | KV persistente em JSON com flush atômico (`0600`), `schemaVersion` e thread-safe | `store.go` | — |
+| `alias` | Serviço + gateway | Cadeia de resolução de id (aliases→cache→OSV); cliente OSV HTTP (id validado + `PathEscape`) | `resolver.go`, `osv.go` | cache |
+| `crosswalk` | Serviço | Mapeia `scanner\|ruleID` → controle canônico (YAML derivado de output real) | `crosswalk.go` | yaml.v3 |
 | `correlate` | Serviço | Enriquecimento + `CorrelationKey`/`Fingerprint` determinísticos | `correlate.go`, `key.go` | alias, crosswalk, model, purl |
-| `consensus` | Serviço | Agrupa por chave e calcula `Confidence`/`DetectionCount`; ordena | `consensus.go` | model, severity |
+| `consensus` | Serviço | Agrupa por chave e calcula `Confidence`/`DetectionCount`; ordena; `scannerCategory` (5 famílias) | `consensus.go` | model, severity |
 | `filter` | Serviço | Baseline (`.quorumignore`) + corte por `--min-severity` | `filter.go` | model, severity |
-| `report` | Serviço | Serializa `Result` em SARIF/JSON/XML | `report.go`, `sarif.go`, `json.go`, `xml.go` | orchestrator |
+| `report` | Serviço | Serializa `Result` em SARIF/JSON/XML **+ métricas Prometheus** | `report.go`, `sarif.go`, `json.go`, `xml.go`, `metrics.go` | orchestrator |
 | `orchestrator` | Aplicação | Fan-out paralelo, probe/timeout, status por scanner, orquestra pipeline | `orchestrator.go` | adapter, correlate, consensus, model |
 
 E os pacotes de comando:
 
 | Pacote | Papel | Responsabilidade |
 | --- | --- | --- |
-| `cmd/quorum` | Controller | `main.go` (entry/exit), `root.go` (cobra root + list-scanners), `scan.go` (comando scan + wiring + exit codes) |
+| `cmd/quorum` | Controller | `main.go` (entry/exit), `root.go` (cobra root + list-scanners), `scan.go` (comando scan + wiring + guardas de DoS + exit codes) |
 
 ---
 
@@ -516,6 +596,7 @@ flowchart BT
     orchestrator --> consensus
     orchestrator --> model
     report --> orchestrator
+    report --> model
     cmdquorum["cmd/quorum"] --> orchestrator
     cmdquorum --> correlate
     cmdquorum --> alias
@@ -540,9 +621,11 @@ Adicionar um novo scanner:
 - [ ] Criar `internal/adapter/<scanner>.go` implementando a interface `Adapter`.
 - [ ] Chamar `Register(&<scanner>{})` em `init()`.
 - [ ] Implementar `Version`, `Supports`, `Capabilities`, `Run` + parser para `model.Finding`.
-- [ ] Mapear a família do engine em `consensus.scannerCategory` (sca/iac/k8s/hardening).
+- [ ] Usar `runCmd` (cap de output) e `extraArgs("<scanner>")` para o passthrough do operador.
+- [ ] Mapear a família do engine em `consensus.scannerCategory` (sca/iac/k8s/hardening/policy).
 - [ ] Adicionar fixtures em `internal/adapter/testdata` e o contract test.
-- [ ] (Se IaC/k8s) acrescentar regras de crosswalk YAML para os `ruleID` do scanner.
+- [ ] (Se IaC/k8s) acrescentar regras de crosswalk YAML derivadas do output real para os `ruleID`
+      do scanner (ou emitir um `CanonicalControl` nativo, como o tfsec faz com AVD).
 
 Adicionar um novo formato de relatório:
 
@@ -554,20 +637,28 @@ Adicionar um novo formato de relatório:
 
 ## Premissas
 
-1. **Versão de referência**: o documento descreve o código da árvore atual (rotulada v0.2.3).
+1. **Versão de referência**: o documento descreve o código da árvore atual (**v0.7.4**).
    A constante `version` em `root.go` ainda é `"0.1.0"` como default de build (sobrescrita por
-   `-ldflags` no GoReleaser); a versão "real" do release vem do ldflag, não do código.
+   `-ldflags "-X main.version=..."` no GoReleaser); a versão "real" do release vem do ldflag, não
+   do código.
 2. **"Backend" = pacotes Go**: interpretei "backend" como o conjunto `cmd/quorum` + `internal/*`,
    já que não existe servidor/serviço de longa duração. Itens de template orientados a web
    (Middlewares HTTP, Jobs/scheduler, Fila/Mensageria) foram tratados como **N/A** com
    justificativa, conforme as regras de escrita.
-3. **Famílias de engine**: a tabela `scannerCategory` em `consensus.go` inclui `polaris` (k8s)
-   mesmo não havendo adapter `polaris` registrado hoje — tratei como mapeamento preparado para
-   extensão futura, não como scanner ativo.
+3. **Famílias de engine**: a tabela `scannerCategory` em `consensus.go` cobre os 12 adapters
+   **hoje registrados**, agrupados em 5 famílias (sca, iac, k8s, hardening, policy). Diferente da
+   v0.2.3, `polaris`/`kube-score`/`terrascan`/`tfsec`/`regula`/`conftest` já são scanners ativos,
+   não apenas mapeamentos preparados.
 4. **Limite de paralelismo**: assumi que a concorrência do fan-out é igual ao número de adapters
-   suportados (≤ 6 hoje), pois não há limitador configurável no código.
-5. **Detalhes de serialização SARIF/JSON/XML**: li `report.go`, `sarif.go` e o uso de
-   `partialFingerprints["quorum/v1"]`; o detalhamento campo-a-campo do schema SARIF é deixado
+   suportados (≤ 12 hoje), pois não há limitador configurável no código.
+5. **Detalhes de serialização SARIF/JSON/XML**: li `report.go`, `sarif.go`, `metrics.go` e o uso
+   de `partialFingerprints["quorum/v1"]`; o detalhamento campo-a-campo do schema SARIF é deixado
    para [Modelo de dados](05-modelo-de-dados.md) para evitar duplicação.
 6. **Pré-cache do grype**: assumi que o banco do grype na imagem `:full` é populado em build time
-   (Dockerfile.full), e portanto **não** é uma camada de cache gerenciada pelo backend Go.
+   (Dockerfile.full, com `GRYPE_DB_VALIDATE_AGE=false`), e portanto **não** é uma camada de cache
+   gerenciada pelo backend Go.
+7. **Diretório `./policy` do conftest**: o adapter `conftest` avalia Rego do operador em `./policy`
+   (ou via `QUORUM_CONFTEST_ARGS="--policy <dir>"`). Sem políticas, o scanner é reportado como
+   `error` por design (policy-as-code é *opt-in*); não há Rego versionado no repositório por padrão.
+</content>
+</invoke>
