@@ -1,0 +1,29 @@
+# Third-party notices
+
+Quorum itself is licensed under **Apache-2.0** (see [LICENSE](LICENSE)).
+
+The **`:full`** Docker image bundles the following third-party scanner binaries.
+Each is redistributed under its own license; all are **Apache-2.0** at the
+versions pinned in [`Dockerfile.full`](Dockerfile.full):
+
+| Component | Project | License | Role |
+|-----------|---------|---------|------|
+| trivy | aquasecurity/trivy | Apache-2.0 | VULN / MISCONFIG / SECRET |
+| grype | anchore/grype | Apache-2.0 | VULN |
+| syft | anchore/syft | Apache-2.0 | SBOM (used by grype) |
+| checkov | bridgecrewio/checkov | Apache-2.0 | MISCONFIG (IaC) |
+| kics | Checkmarx/kics | Apache-2.0 | MISCONFIG (IaC) |
+| dockle | goodwithtech/dockle | Apache-2.0 | image hardening (CIS-DI) |
+| kubescape | kubescape/kubescape | Apache-2.0 | k8s posture |
+
+The image also includes base OS packages from **Alpine Linux** and, for Checkov,
+a **Python** runtime plus Checkov's own dependency tree (various OSI licenses).
+
+> **Authoritative bill of materials.** Every release publishes a machine-readable
+> **SPDX SBOM** — attested for the image (`actions/attest-sbom`; verify with
+> `gh attestation verify`) and shipped per-binary (`*.sbom.json` on the GitHub
+> Release). Use the SBOM for the exact, complete component + license list; this
+> table is a human summary of the top-level scanners only.
+
+The `:slim` image contains only the Quorum binary (Apache-2.0) on Alpine — no
+bundled scanners.
