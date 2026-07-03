@@ -42,6 +42,7 @@ arquitetura, com justificativa técnica e, quando útil, uma "Proposta futura" c
 | 18 | [Matriz de Riscos](18-riscos.md) | Riscos técnicos/supply-chain/operacionais com matriz 5x5 qualitativa. |
 | 19 | [Custos](19-custos.md) | Modelagem de custos (Actions/GHCR/headcount), licenças e câmbio. |
 | 20 | [Melhorias e Recomendações](20-melhorias.md) | Oportunidades de performance/UX/supply chain priorizadas. |
+| 21 | [Proposta — IA consultiva (opt-in)](21-proposta-ia.md) | **Forward-looking**: recomendações + remediação + RAG OWASP sem tocar o núcleo determinístico. |
 | 99 | [Checklists](99-checklists.md) | Checklists acionáveis de adoção, operação e release. |
 
 ---
