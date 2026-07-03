@@ -39,12 +39,15 @@ func (k kubescape) Run(ctx context.Context, target Target) ([]model.Finding, err
 	defer os.RemoveAll(outDir)
 	outFile := filepath.Join(outDir, "ks.json")
 
-	cmd := exec.CommandContext(ctx, "kubescape", "scan",
+	ksargs := []string{
+		"scan",
 		target.Ref,
 		"--format", "json",
 		"--output", outFile,
 		"--format-version", "v2",
-	)
+	}
+	ksargs = append(ksargs, extraArgs("kubescape")...)
+	cmd := exec.CommandContext(ctx, "kubescape", ksargs...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()

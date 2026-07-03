@@ -57,13 +57,13 @@ func (trivy) Capabilities() []Capability {
 }
 
 func (t trivy) Run(ctx context.Context, target Target) ([]model.Finding, error) {
-	args := []string{}
-	switch target.Type {
-	case TargetImage:
-		args = []string{"image", "--quiet", "--format", "json", "--scanners", "vuln,secret,misconfig", target.Ref}
-	default: // repo, k8s
-		args = []string{"fs", "--quiet", "--format", "json", "--scanners", "vuln,secret,misconfig", target.Ref}
+	sub := "fs" // repo, k8s
+	if target.Type == TargetImage {
+		sub = "image"
 	}
+	args := []string{sub, "--quiet", "--format", "json", "--scanners", "vuln,secret,misconfig"}
+	args = append(args, extraArgs("trivy")...)
+	args = append(args, target.Ref)
 	out, err := runCmd(ctx, "trivy", args...)
 	if err != nil {
 		return nil, err

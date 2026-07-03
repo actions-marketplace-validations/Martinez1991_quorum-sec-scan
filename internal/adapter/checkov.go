@@ -27,7 +27,9 @@ func (checkov) Capabilities() []Capability {
 }
 
 func (c checkov) Run(ctx context.Context, target Target) ([]model.Finding, error) {
-	out, err := runCmd(ctx, "checkov", "-d", target.Ref, "-o", "json", "--compact", "--quiet")
+	args := []string{"-d", target.Ref, "-o", "json", "--compact", "--quiet"}
+	args = append(args, extraArgs("checkov")...)
+	out, err := runCmd(ctx, "checkov", args...)
 	if err != nil {
 		return nil, err
 	}

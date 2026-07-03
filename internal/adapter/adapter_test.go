@@ -8,6 +8,51 @@ import (
 	"github.com/quorum-sec/quorum/internal/model"
 )
 
+func TestSplitArgs(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"", nil},
+		{"   ", nil},
+		{"--framework terraform,secrets", []string{"--framework", "terraform,secrets"}},
+		{"--bc-api-key abc123 --repo-id org/repo", []string{"--bc-api-key", "abc123", "--repo-id", "org/repo"}},
+		{`--external-checks-dir "/path with space"`, []string{"--external-checks-dir", "/path with space"}},
+		{"  a\t b   c ", []string{"a", "b", "c"}},
+		{`--x 'single quoted'`, []string{"--x", "single quoted"}},
+	}
+	for _, c := range cases {
+		got := splitArgs(c.in)
+		if len(got) != len(c.want) {
+			t.Errorf("splitArgs(%q) = %v, want %v", c.in, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("splitArgs(%q)[%d] = %q, want %q", c.in, i, got[i], c.want[i])
+			}
+		}
+	}
+}
+
+func TestExtraArgs(t *testing.T) {
+	t.Setenv("QUORUM_CHECKOV_ARGS", "--framework terraform --bc-api-key k")
+	got := extraArgs("checkov")
+	want := []string{"--framework", "terraform", "--bc-api-key", "k"}
+	if len(got) != len(want) {
+		t.Fatalf("extraArgs = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("extraArgs[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	// Unset scanner -> no args. (trivy env not set in this test.)
+	if a := extraArgs("trivy"); a != nil {
+		t.Errorf("extraArgs(trivy) = %v, want nil", a)
+	}
+}
+
 // Contract tests: parse versioned fixtures of each tool's real output. When a
 // scanner changes its format, these break before production does (DESIGN §5).
 

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -102,6 +103,59 @@ func runCmd(ctx context.Context, bin string, args ...string) ([]byte, error) {
 		// Non-zero exit but produced output: treat as success (findings-found convention).
 	}
 	return stdout.Bytes(), nil
+}
+
+// extraArgs returns operator-supplied extra CLI arguments for a scanner, parsed
+// from the QUORUM_<NAME>_ARGS environment variable (e.g. QUORUM_CHECKOV_ARGS,
+// QUORUM_TRIVY_ARGS). This lets a pipeline widen coverage — extra frameworks or
+// checks — or pass a platform API key (e.g. `checkov --bc-api-key <key>` to
+// unlock Prisma Cloud/Bridgecrew policies) without changing the adapter.
+//
+// The value is operator-controlled (whoever runs the container/CLI), the same
+// trust level as the flags themselves. Values are split shell-style: on
+// whitespace, honoring single and double quotes (no escape or var expansion).
+func extraArgs(name string) []string {
+	raw := strings.TrimSpace(os.Getenv("QUORUM_" + strings.ToUpper(name) + "_ARGS"))
+	if raw == "" {
+		return nil
+	}
+	return splitArgs(raw)
+}
+
+// splitArgs splits a command-line-ish string into arguments on whitespace,
+// respecting single and double quotes so a value may contain spaces.
+func splitArgs(s string) []string {
+	var args []string
+	var cur strings.Builder
+	inArg := false
+	var quote rune
+	for _, r := range s {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+			inArg = true
+		case r == '\'' || r == '"':
+			quote = r
+			inArg = true
+		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+			if inArg {
+				args = append(args, cur.String())
+				cur.Reset()
+				inArg = false
+			}
+		default:
+			cur.WriteRune(r)
+			inArg = true
+		}
+	}
+	if inArg {
+		args = append(args, cur.String())
+	}
+	return args
 }
 
 // toolVersion runs `bin <args...>` and returns the trimmed first line, used by

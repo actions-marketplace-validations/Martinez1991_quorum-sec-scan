@@ -15,7 +15,7 @@ ARG SYFT_VERSION=v1.11.0
 ARG DOCKLE_VERSION=0.4.14
 ARG KICS_VERSION=v2.1.3
 ARG KUBESCAPE_VERSION=v3.0.8
-ARG CHECKOV_VERSION=3.2.300
+ARG CHECKOV_VERSION=3.3.6
 
 # Pull prebuilt scanner binaries from their official images, PINNED BY DIGEST
 # (the tag is kept alongside for readability). Re-resolve digests when bumping a

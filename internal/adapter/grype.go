@@ -36,7 +36,9 @@ func (g grype) Run(ctx context.Context, target Target) ([]model.Finding, error) 
 	// failure with an empty stderr ("exit status 1:" and nothing else). runCmd
 	// only surfaces stderr on failure, so the progress noise on success is
 	// discarded anyway — keeping logs on buys us a real diagnostic when it fails.
-	out, err := runCmd(ctx, "grype", ref, "-o", "json")
+	args := []string{ref, "-o", "json"}
+	args = append(args, extraArgs("grype")...)
+	out, err := runCmd(ctx, "grype", args...)
 	if err != nil {
 		return nil, err
 	}
