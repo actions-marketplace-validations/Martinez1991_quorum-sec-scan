@@ -105,3 +105,42 @@
   ids:
     trivy:     [AVD-AWS-0107]
     terrascan: [AC_AWS_0231]   # unrestrictedIngressAccess (verified on aws_security_group)
+
+- canonicalControl: AVD-AWS-0080        # RDS storage encryption at rest
+  category: encryption
+  cwe: CWE-311
+  title: "Instância RDS sem criptografia em repouso"
+  ids:
+    trivy:     [AVD-AWS-0080]
+    checkov:   [CKV_AWS_16]
+    kics:      ["08bd0760-8752-44e1-9779-7bb369b2b4e4"]
+    terrascan: [AC_AWS_0058]   # rdsHasStorageEncrypted
+    regula:    [FG_R00093]
+
+- canonicalControl: AVD-AWS-0180        # RDS publicly accessible
+  category: public-access
+  title: "Instância RDS publicamente acessível"
+  ids:
+    trivy:     [AVD-AWS-0180]
+    checkov:   [CKV_AWS_17]
+    kics:      ["35113e6f-2c6b-414d-beec-7a9482d3b2d1"]
+    terrascan: [AC_AWS_0054]   # rdsPubliclyAccessible
+    regula:    [FG_R00278]
+
+- canonicalControl: AVD-AWS-0176        # RDS IAM database authentication
+  category: iam
+  title: "RDS sem autenticação IAM de banco"
+  ids:
+    trivy:     [AVD-AWS-0176]
+    checkov:   [CKV_AWS_161]
+    kics:      ["88fd05e0-ac0e-43d2-ba6d-fc0ba60ae1a6"]
+    terrascan: [AC_AWS_0053]   # rdsIamAuthEnabled
+
+- canonicalControl: AVD-AWS-0077        # RDS backup retention
+  category: reliability
+  title: "RDS sem retenção de backup"
+  ids:
+    trivy:     [AVD-AWS-0077]
+    kics:      ["1dc73fb4-5b51-430c-8c5f-25dcf9090b02"]
+    terrascan: [AC_AWS_0052]   # rdsBackupDisabled
+    regula:    [FG_R00107]

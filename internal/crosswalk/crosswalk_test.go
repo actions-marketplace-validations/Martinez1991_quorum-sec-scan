@@ -81,6 +81,31 @@ func TestLoadVersionedDocument(t *testing.T) {
 	}
 }
 
+// TestShippedCrosswalkResolves loads the repo's real crosswalk/ dir (aws + azure
+// + gcp + k8s) and checks representative multi-cloud mappings resolve. Locks the
+// shipped data so a bad edit breaks a test.
+func TestShippedCrosswalkResolves(t *testing.T) {
+	cw, err := Load("../../crosswalk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ scanner, rule, want string }{
+		{"checkov", "CKV_AWS_16", "AVD-AWS-0080"},                         // RDS encryption
+		{"regula", "FG_R00278", "AVD-AWS-0180"},                           // RDS public
+		{"checkov", "CKV_AZURE_3", "AVD-AZU-0059"},                        // Azure secure transfer
+		{"kics", "8263f146-5e03-43e0-9cfe-db960d56d1e7", "AVD-AZU-0011"},  // Azure min TLS
+		{"terrascan", "AC_GCP_0234", "AVD-GCP-0002"},                      // GCP uniform access
+		{"kics", "678fd659-96f2-454a-a2a0-c2571f83a4a3", "AVD-GCP-0070"},  // GCP RDP
+		{"kube-score", "container-security-context-privileged", "C-0057"}, // k8s privileged
+	}
+	for _, c := range cases {
+		r, ok := cw.Resolve(c.scanner, c.rule)
+		if !ok || r.Control != c.want {
+			t.Errorf("Resolve(%q,%q) = %q,%v; want %q", c.scanner, c.rule, r.Control, ok, c.want)
+		}
+	}
+}
+
 func TestLoadMissingDirIsEmptyNotError(t *testing.T) {
 	cw, err := Load(filepath.Join(t.TempDir(), "nope"))
 	if err != nil {
