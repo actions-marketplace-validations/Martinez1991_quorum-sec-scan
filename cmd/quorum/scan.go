@@ -32,6 +32,7 @@ type scanFlags struct {
 	baseline   string
 	crosswalk  string
 	cachePath  string
+	metrics    string
 	timeout    time.Duration
 	offline    bool
 	quiet      bool
@@ -62,6 +63,7 @@ func newScanCmd() *cobra.Command {
 	fl.StringVar(&f.baseline, "baseline", ".quorumignore", "baseline file of fingerprints/correlationKeys to suppress")
 	fl.StringVar(&f.crosswalk, "crosswalk", "./crosswalk", "directory of crosswalk mapping files")
 	fl.StringVar(&f.cachePath, "cache", defaultCachePath(), "alias resolver cache file")
+	fl.StringVar(&f.metrics, "metrics", "", "write Prometheus text-format metrics to this file (telemetry)")
 	fl.DurationVar(&f.timeout, "timeout", 5*time.Minute, "per-scanner timeout")
 	fl.BoolVar(&f.offline, "offline", false, "disable OSV alias lookups (use scanner-local aliases + cache only)")
 	fl.BoolVarP(&f.quiet, "quiet", "q", false, "suppress progress logs on stderr")
@@ -155,6 +157,13 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	}
 	printSummary(res, f.quiet)
 
+	if f.metrics != "" {
+		if err := writeMetricsFile(f.metrics, res); err != nil {
+			return fmt.Errorf("writing metrics: %w", err)
+		}
+		logf("metrics written to %s", f.metrics)
+	}
+
 	if gating {
 		if worst := worstSeverity(res); severity.AtLeast(worst, failThreshold) {
 			logf("gate: found %s finding >= --fail-on %s → exit 1", worst, failThreshold)
@@ -181,6 +190,20 @@ func emit(cmd *cobra.Command, res *orchestrator.Result, format report.Format, ou
 		_ = os.MkdirAll(dir, 0o755)
 	}
 	return os.WriteFile(output, buf.Bytes(), 0o600)
+}
+
+// writeMetricsFile writes Prometheus text-format metrics to path. Metrics are
+// non-sensitive counts, meant to be scraped (0644).
+func writeMetricsFile(path string, res *orchestrator.Result) error {
+	path = filepath.Clean(path)
+	if dir := filepath.Dir(path); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+	var buf bytes.Buffer
+	if err := report.WriteMetrics(&buf, res); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
 func printSummary(res *orchestrator.Result, quiet bool) {

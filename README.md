@@ -169,6 +169,7 @@ quorum scan <target> \
   --baseline .quorumignore \       # suppress accepted findings (by fingerprint/key)
   --crosswalk ./crosswalk \        # directory of rule→control mappings
   --cache ~/.cache/quorum/aliases.json \
+  --metrics quorum.prom \          # write Prometheus text-format metrics (telemetry)
   --timeout 5m \                   # per-scanner timeout
   --offline \                      # skip OSV alias lookups
   --quiet
