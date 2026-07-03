@@ -15,12 +15,14 @@ import (
 // scannerCategory groups scanners by engine family so that two *different*
 // engines agreeing counts for more than two of the same family.
 var scannerCategory = map[string]string{
-	"trivy":     "sca",
-	"grype":     "sca",
-	"checkov":   "iac",
-	"kics":      "iac",
-	"kubescape": "k8s",
-	"dockle":    "hardening",
+	"trivy":      "sca",
+	"grype":      "sca",
+	"checkov":    "iac",
+	"kics":       "iac",
+	"kubescape":  "k8s",
+	"polaris":    "k8s",
+	"kube-score": "k8s",
+	"dockle":     "hardening",
 }
 
 // Merge groups findings by CorrelationKey and produces scored MergedFindings,

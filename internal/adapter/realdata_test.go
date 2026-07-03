@@ -50,6 +50,8 @@ func TestRealParse_Counts(t *testing.T) {
 		{"kics-iac", func() ([]model.Finding, error) { return kics{}.parse(readFixture(t, "iac_kics.json"), "x") }, 9, model.TypeMisconfig},
 		{"trivy-sca", func() ([]model.Finding, error) { return trivy{}.parse(readFixture(t, "sca_trivy_alpine.json"), "x") }, 1, model.TypeVuln},
 		{"grype-sca", func() ([]model.Finding, error) { return grype{}.parse(readFixture(t, "sca_grype_alpine.json"), "x") }, 1, model.TypeVuln},
+		{"polaris-k8s", func() ([]model.Finding, error) { return polaris{}.parse(readFixture(t, "k8s_polaris.json"), "x") }, 3, model.TypeK8sPosture},
+		{"kubescore-k8s", func() ([]model.Finding, error) { return kubeScore{}.parse(readFixture(t, "k8s_kubescore.json"), "x") }, 2, model.TypeK8sPosture},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
