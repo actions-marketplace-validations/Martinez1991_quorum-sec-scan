@@ -454,6 +454,22 @@ action adds the host-gateway mapping, so the default endpoint
     fix: suggest # emit a patch only if it passes the verify-the-fix re-scan
 ```
 
+Cache the AI recommendations across runs so unchanged findings are not re-queried
+(`advice-cache` under the workspace + `actions/cache`):
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: .quorum
+    key: quorum-advice-${{ inputs.advice-model }}-${{ hashFiles('**/*.tf') }}
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: .
+    advice: "true"
+    advice-provider: local
+    advice-cache: .quorum/advice.json # keyed by fingerprint+provider+model
+```
+
 > **Note.** Phase 1 pulls a multi-GB model and runs CPU inference — slow on
 > GitHub-hosted runners; it is best on **self-hosted/GPU runners** or locally. If
 > the endpoint is unreachable the run **degrades gracefully**: the report ships
