@@ -45,3 +45,10 @@ Quorum ships only **titles and URLs** that point to the canonical OWASP pages â€
 no OWASP text is copied or redistributed. The short remediation snippets in
 `knowledge/*.yaml` are original, illustrative examples authored for this project
 (Apache-2.0, like the rest of Quorum), not derived from OWASP content.
+
+The Phase 2 RAG corpus (`knowledge/owasp/corpus.yaml`) contains **original, brief
+summarizations** describing each OWASP page, each paired with the page title and
+canonical URL â€” provided to point readers/models at the authoritative OWASP
+material, not to redistribute it. OWASP page content remains CC BY-SA 4.0 of the
+OWASP Foundation. The corpus file is versioned and **digest-pinned** (a content
+hash the loader verifies).

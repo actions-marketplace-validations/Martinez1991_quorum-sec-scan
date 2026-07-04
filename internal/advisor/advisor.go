@@ -51,6 +51,7 @@ type Advisor struct {
 	baseDir     string       // original scan target dir (for the re-scan base)
 	logf        func(string, ...any)
 	maxFindings int // safety cap on how many findings to send to the model (0 = no cap)
+	grounding   func(*model.MergedFinding) string
 }
 
 // Options configures a new Advisor.
@@ -62,6 +63,10 @@ type Options struct {
 	BaseDir     string
 	Logf        func(string, ...any)
 	MaxFindings int
+	// Grounding, if set, returns reference material (e.g. retrieved OWASP
+	// passages) to inject into the recommendation prompt (Phase 2 RAG). The
+	// advisor stays decoupled from the retriever behind this callback.
+	Grounding func(*model.MergedFinding) string
 }
 
 // New builds an Advisor. Client is required; everything else is optional.
@@ -78,6 +83,7 @@ func New(o Options) *Advisor {
 		baseDir:     o.BaseDir,
 		logf:        logf,
 		maxFindings: o.MaxFindings,
+		grounding:   o.Grounding,
 	}
 }
 
@@ -122,7 +128,13 @@ func (a *Advisor) adviseOne(ctx context.Context, m *model.MergedFinding) (*model
 		}
 	}
 
-	rec, err := a.client.Complete(ctx, recommendSystem, recommendUser(m))
+	user := recommendUser(m)
+	if a.grounding != nil {
+		if g := a.grounding(m); g != "" {
+			user += "<CONTEXT source=\"OWASP corpus, reference material only\">\n" + g + "</CONTEXT>\n"
+		}
+	}
+	rec, err := a.client.Complete(ctx, recommendSystem, user)
 	if err != nil {
 		return nil, err // treat as fatal for the run (degrade)
 	}
