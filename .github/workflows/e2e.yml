@@ -185,6 +185,34 @@ jobs:
             echo "::error::deterministic advice missing under --advice"; exit 1
           fi
 
+      - name: Remote provider privacy guardrails (Phase 3)
+        run: |
+          set -euo pipefail
+          # Remote must REFUSE without explicit egress consent (never sends findings
+          # off-host by default). Validation returns before any scan/network.
+          if quorum scan examples/terraform --type repo --scanners trivy \
+               --advice --advice-provider remote 2> remote1.err; then
+            echo "::error::remote ran without --advice-allow-egress"; exit 1
+          fi
+          grep -q 'advice-allow-egress' remote1.err || { echo "::error::wrong refusal msg"; cat remote1.err; exit 1; }
+          echo "✓ refused without consent"
+
+          # --offline must block remote regardless of consent.
+          if quorum scan examples/terraform --type repo --scanners trivy --offline \
+               --advice --advice-provider remote --advice-allow-egress 2> remote2.err; then
+            echo "::error::remote ran under --offline"; exit 1
+          fi
+          grep -q 'offline' remote2.err || { echo "::error::wrong offline msg"; cat remote2.err; exit 1; }
+          echo "✓ blocked under --offline"
+
+          # Consent given but no API key → refuse.
+          if quorum scan examples/terraform --type repo --scanners trivy \
+               --advice --advice-provider remote --advice-allow-egress 2> remote3.err; then
+            echo "::error::remote ran without an API key"; exit 1
+          fi
+          grep -q 'QUORUM_ADVICE_API_KEY' remote3.err || { echo "::error::wrong key msg"; cat remote3.err; exit 1; }
+          echo "✓ refused without API key"
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4

@@ -460,6 +460,26 @@ action adds the host-gateway mapping, so the default endpoint
 > without AI advice (Phase 0/2 still attached) and the scan does not fail.
 > `--offline` does not disable the *local* provider (it is on-host).
 
+**Phase 3 — remote provider (external API, sends findings off-host).** Opt-in and
+privacy-gated: it posts finding titles/paths/controls (never source) to an
+external OpenAI-compatible API, so it requires explicit consent
+(`advice-allow-egress: "true"`) and an API key, is refused under `offline: true`,
+and does not support `fix`:
+
+```yaml
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: .
+    type: repo
+    fail-on: high
+    advice: "true"
+    advice-provider: remote
+    advice-allow-egress: "true" # consent: findings leave the host
+    advice-endpoint: https://api.openai.com/v1
+    advice-model: gpt-4o-mini
+    advice-api-key: ${{ secrets.OPENAI_API_KEY }} # → QUORUM_ADVICE_API_KEY, never logged
+```
+
 Ready-to-copy pipelines in [examples/ci/](examples/ci/):
 
 - [GitHub Actions — action](examples/ci/github-action.yml) — `uses:` the bundled action + upload SARIF.

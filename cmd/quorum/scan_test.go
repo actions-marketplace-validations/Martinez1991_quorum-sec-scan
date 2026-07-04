@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/quorum-sec/quorum/internal/adapter"
@@ -10,6 +11,44 @@ import (
 	"github.com/quorum-sec/quorum/internal/report"
 	"github.com/spf13/cobra"
 )
+
+// runScanArgs executes the scan command and returns its error. The remote
+// guardrails are validated before any scanner runs, so these return early.
+func runScanArgs(t *testing.T, args ...string) error {
+	t.Helper()
+	cmd := newRootCmd()
+	cmd.SetArgs(append([]string{"scan"}, args...))
+	return cmd.Execute()
+}
+
+func mustContain(t *testing.T, err error, sub string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("want error containing %q, got nil", sub)
+	}
+	if !strings.Contains(err.Error(), sub) {
+		t.Fatalf("error %q does not contain %q", err.Error(), sub)
+	}
+}
+
+func TestRemoteProviderGuardrails(t *testing.T) {
+	// Invalid provider value.
+	mustContain(t, runScanArgs(t, ".", "--advice-provider", "bogus"), "invalid --advice-provider")
+
+	// Remote without egress consent → refused.
+	t.Setenv("QUORUM_ADVICE_API_KEY", "")
+	mustContain(t, runScanArgs(t, ".", "--advice", "--advice-provider", "remote"), "advice-allow-egress")
+
+	// Remote under --offline → blocked regardless of consent.
+	mustContain(t, runScanArgs(t, ".", "--advice", "--advice-provider", "remote", "--advice-allow-egress", "--offline"), "offline")
+
+	// Consented but no API key → refused.
+	mustContain(t, runScanArgs(t, ".", "--advice", "--advice-provider", "remote", "--advice-allow-egress"), "QUORUM_ADVICE_API_KEY")
+
+	// Consented + key + --fix → refused (would upload source).
+	t.Setenv("QUORUM_ADVICE_API_KEY", "sk-test")
+	mustContain(t, runScanArgs(t, ".", "--advice", "--advice-provider", "remote", "--advice-allow-egress", "--fix", "suggest"), "--fix is not allowed")
+}
 
 func TestValidateTargetRef(t *testing.T) {
 	for _, good := range []string{".", "./x", "myimage:1.2.3", "/work", "registry.io/app:tag"} {

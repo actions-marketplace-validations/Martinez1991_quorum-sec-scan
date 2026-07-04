@@ -52,6 +52,7 @@ type Advisor struct {
 	logf        func(string, ...any)
 	maxFindings int // safety cap on how many findings to send to the model (0 = no cap)
 	grounding   func(*model.MergedFinding) string
+	provider    string // "local" | "remote" — labels advice + salts the cache key
 }
 
 // Options configures a new Advisor.
@@ -63,6 +64,10 @@ type Options struct {
 	BaseDir     string
 	Logf        func(string, ...any)
 	MaxFindings int
+	// Provider labels the advice ("local"/"remote") and salts the cache key so a
+	// local and a remote answer for the same finding+model never collide. Empty
+	// defaults to "local".
+	Provider string
 	// Grounding, if set, returns reference material (e.g. retrieved OWASP
 	// passages) to inject into the recommendation prompt (Phase 2 RAG). The
 	// advisor stays decoupled from the retriever behind this callback.
@@ -75,6 +80,10 @@ func New(o Options) *Advisor {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
+	provider := o.Provider
+	if provider == "" {
+		provider = "local"
+	}
 	return &Advisor{
 		client:      o.Client,
 		cache:       o.Cache,
@@ -84,6 +93,7 @@ func New(o Options) *Advisor {
 		logf:        logf,
 		maxFindings: o.MaxFindings,
 		grounding:   o.Grounding,
+		provider:    provider,
 	}
 }
 
@@ -144,7 +154,7 @@ func (a *Advisor) adviseOne(ctx context.Context, m *model.MergedFinding) (*model
 	}
 	adv := &model.Advice{
 		Recommendation: rec,
-		Provider:       "local",
+		Provider:       a.provider,
 		Model:          a.client.Model(),
 		Label:          Label,
 	}
@@ -166,7 +176,7 @@ func (a *Advisor) adviseOne(ctx context.Context, m *model.MergedFinding) (*model
 }
 
 func (a *Advisor) cacheKey(fingerprint string) string {
-	sum := sha256.Sum256([]byte(promptVersion + "|" + a.client.Model() + "|" + fingerprint))
+	sum := sha256.Sum256([]byte(promptVersion + "|" + a.provider + "|" + a.client.Model() + "|" + fingerprint))
 	return "advice:" + hex.EncodeToString(sum[:])
 }
 
