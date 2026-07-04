@@ -226,3 +226,39 @@ jobs:
           shopt -s nullglob
           artifacts=(dist/quorum_*_linux_amd64.tar.gz)
           retry gh attestation verify "${artifacts[0]}" --repo "${GITHUB_REPOSITORY}"
+
+  # Attest the advisory knowledge pack (remediation templates + the digest-pinned
+  # OWASP corpus). These ship inside the images but are also data artifacts that a
+  # consumer may want to verify independently — so give them first-class SLSA
+  # build provenance, like the images and binaries.
+  knowledge:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # SLSA keyless attestation (Sigstore OIDC)
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute knowledge checksums
+        run: |
+          set -euo pipefail
+          # Deterministic, sorted list of every pack file (templates + corpus).
+          find knowledge crosswalk -type f \( -name '*.yaml' -o -name '*.yml' \) -print0 \
+            | sort -z | xargs -0 sha256sum > knowledge.sha256
+          echo "--- knowledge.sha256 ---"; cat knowledge.sha256
+
+      - name: Attest knowledge provenance
+        # One attestation covering every pack file listed in knowledge.sha256.
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-checksums: knowledge.sha256
+
+      - name: Verify knowledge attestation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          retry() { for i in 1 2 3 4; do "$@" && return 0; echo "attempt $i failed; retrying in $((i*15))s" >&2; sleep $((i*15)); done; return 1; }
+          # Spot-check the OWASP corpus against its just-created attestation.
+          retry gh attestation verify knowledge/owasp/corpus.yaml --repo "${GITHUB_REPOSITORY}"
