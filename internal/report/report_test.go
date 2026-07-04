@@ -94,6 +94,52 @@ func TestXMLOutput(t *testing.T) {
 	}
 }
 
+// Without enrichment, no advisory keys leak into any format (the
+// "byte-identical without --advice" guarantee at the serialization layer).
+func TestNoAdvisoryWithoutEnrichment(t *testing.T) {
+	for _, f := range []Format{FormatSARIF, FormatJSON, FormatXML} {
+		var buf bytes.Buffer
+		if err := Write(&buf, sampleResult(), f); err != nil {
+			t.Fatal(err)
+		}
+		out := buf.String()
+		for _, forbidden := range []string{"remediation", "references", "helpUri"} {
+			if strings.Contains(out, forbidden) {
+				t.Errorf("format %v leaked %q without enrichment", f, forbidden)
+			}
+		}
+	}
+}
+
+// When a finding carries enrichment, each format surfaces it.
+func TestAdvisorySurfacesWhenPresent(t *testing.T) {
+	res := sampleResult()
+	res.Merged[0].Remediation = &model.Remediation{
+		Title: "Block public access", Summary: "Enable the public access block", Source: "template",
+	}
+	res.Merged[0].References = []model.DocRef{
+		{Title: "OWASP A01", URL: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"},
+	}
+
+	var sarif bytes.Buffer
+	if err := Write(&sarif, res, FormatSARIF); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"helpUri", "remediation", "\"source\": \"template\"", "owasp.org"} {
+		if !strings.Contains(sarif.String(), want) {
+			t.Errorf("SARIF missing enriched %q", want)
+		}
+	}
+
+	var xmlBuf bytes.Buffer
+	if err := Write(&xmlBuf, res, FormatXML); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(xmlBuf.String(), "<remediation") || !strings.Contains(xmlBuf.String(), "<reference") {
+		t.Errorf("XML missing enriched remediation/reference: %s", xmlBuf.String())
+	}
+}
+
 func TestParseFormat(t *testing.T) {
 	for _, f := range []string{"sarif", "json", "xml", "SARIF"} {
 		if _, err := ParseFormat(f); err != nil {

@@ -33,3 +33,15 @@ a **Python** runtime plus Checkov's own dependency tree (various OSI licenses).
 
 The `:slim` image contains only the Quorum binary (Apache-2.0) on Alpine — no
 bundled scanners.
+
+## Advisory knowledge pack (`knowledge/`, opt-in via `--advice`)
+
+The optional advisory layer attaches curated remediation templates and links to
+**OWASP** documentation (Top 10, Cheat Sheet Series). The referenced OWASP
+material is authored by the **OWASP Foundation** and licensed
+**CC BY-SA 4.0** (https://creativecommons.org/licenses/by-sa/4.0/).
+
+Quorum ships only **titles and URLs** that point to the canonical OWASP pages —
+no OWASP text is copied or redistributed. The short remediation snippets in
+`knowledge/*.yaml` are original, illustrative examples authored for this project
+(Apache-2.0, like the rest of Quorum), not derived from OWASP content.

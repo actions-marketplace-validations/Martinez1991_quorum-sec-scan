@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/quorum-sec/quorum/internal/model"
 	"github.com/quorum-sec/quorum/internal/orchestrator"
@@ -41,6 +42,8 @@ type sarifRule struct {
 	ID               string         `json:"id"`
 	Name             string         `json:"name,omitempty"`
 	ShortDescription sarifText      `json:"shortDescription"`
+	HelpURI          string         `json:"helpUri,omitempty"`
+	Help             *sarifText     `json:"help,omitempty"`
 	Properties       map[string]any `json:"properties,omitempty"`
 }
 
@@ -82,7 +85,7 @@ func writeSARIF(w io.Writer, res *orchestrator.Result) error {
 	for _, m := range res.Merged {
 		ruleID := sarifRuleID(m)
 		if _, ok := rules[ruleID]; !ok {
-			rules[ruleID] = sarifRule{
+			rule := sarifRule{
 				ID:               ruleID,
 				Name:             string(m.Type),
 				ShortDescription: sarifText{Text: m.Title},
@@ -90,6 +93,29 @@ func writeSARIF(w io.Writer, res *orchestrator.Result) error {
 					"type": string(m.Type),
 				},
 			}
+			// Advisory enrichment (--advice) surfaces on the rule: first reference
+			// as helpUri, and the remediation text as help. Absent without --advice.
+			if len(m.References) > 0 {
+				rule.HelpURI = m.References[0].URL
+			}
+			if help := sarifHelpText(m); help != "" {
+				rule.Help = &sarifText{Text: help}
+			}
+			rules[ruleID] = rule
+		}
+		props := map[string]any{
+			"detectedBy":     m.DetectedBy,
+			"detectionCount": m.DetectionCount,
+			"confidence":     round2(m.Confidence),
+			"severity":       string(m.Severity),
+			"correlationKey": m.CorrelationKey,
+			"unmapped":       m.Unmapped,
+		}
+		if m.Remediation != nil {
+			props["remediation"] = m.Remediation
+		}
+		if len(m.References) > 0 {
+			props["references"] = m.References
 		}
 		results = append(results, sarifResult{
 			RuleID:              ruleID,
@@ -97,14 +123,7 @@ func writeSARIF(w io.Writer, res *orchestrator.Result) error {
 			Message:             sarifText{Text: m.Title},
 			Locations:           sarifLocations(m),
 			PartialFingerprints: map[string]string{fingerprintKey: m.Fingerprint},
-			Properties: map[string]any{
-				"detectedBy":     m.DetectedBy,
-				"detectionCount": m.DetectionCount,
-				"confidence":     round2(m.Confidence),
-				"severity":       string(m.Severity),
-				"correlationKey": m.CorrelationKey,
-				"unmapped":       m.Unmapped,
-			},
+			Properties:          props,
 		})
 	}
 
@@ -177,6 +196,32 @@ func sarifLocations(m model.MergedFinding) []sarifLocation {
 		}})
 	}
 	return locs
+}
+
+// sarifHelpText renders the advisory remediation of a finding into the SARIF
+// rule `help` field. Empty when the finding was not enriched (--advice off).
+func sarifHelpText(m model.MergedFinding) string {
+	if m.Remediation == nil {
+		return ""
+	}
+	r := m.Remediation
+	var b strings.Builder
+	if r.Title != "" {
+		b.WriteString(r.Title)
+	}
+	if r.Summary != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(r.Summary)
+	}
+	if r.Snippet != "" {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(r.Snippet)
+	}
+	return b.String()
 }
 
 func sarifLevel(s model.Severity) string {

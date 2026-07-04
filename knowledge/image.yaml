@@ -1,0 +1,53 @@
+# knowledge/image.yaml — Phase 0 advisory pack for image/Dockerfile hardening.
+# Dockle emits its CIS-DI/DKL code as the canonical control, so we key on that.
+# Snippets are illustrative Dockerfile fragments.
+schemaVersion: 1
+entries:
+  - match:
+      canonicalControl: [CIS-DI-0001]   # create a non-root user for the container
+    remediation:
+      title: "Criar e usar um usuário não-root no Dockerfile"
+      summary: "Adicione um usuário dedicado e troque para ele com USER antes do CMD/ENTRYPOINT."
+      snippet: |
+        RUN adduser --disabled-password --gecos "" app
+        USER app
+    references:
+      - title: "OWASP Docker Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [CIS-DI-0006]   # add HEALTHCHECK
+    remediation:
+      title: "Adicionar HEALTHCHECK à imagem"
+      summary: "Permite ao orquestrador detectar containers não saudáveis."
+      snippet: |
+        HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://localhost:8080/health || exit 1
+    references:
+      - title: "OWASP Docker Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [CIS-DI-0010, CIS-DI-0009]   # secrets in ENV/files; ADD vs COPY
+    remediation:
+      title: "Não embutir segredos e preferir COPY a ADD"
+      summary: "Nunca coloque segredos em ENV/camadas; use build secrets. Prefira COPY (ADD tem semântica de extração/URL)."
+      snippet: |
+        # em vez de: ADD https://... /app   e   ENV API_KEY=...
+        COPY ./app /app
+        # segredos: use `--mount=type=secret` no BuildKit, não ENV
+    references:
+      - title: "OWASP Secrets Management Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+      - title: "OWASP Docker Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [DKL-DI-0006]   # avoid latest tag
+    remediation:
+      title: "Fixar a tag/digest da imagem base (evitar :latest)"
+      summary: "Pin por versão ou @sha256 garante builds reprodutíveis e auditáveis."
+      snippet: |
+        FROM alpine:3.20@sha256:<digest>
+    references:
+      - title: "OWASP Docker Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"

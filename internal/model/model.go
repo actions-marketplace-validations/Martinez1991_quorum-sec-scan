@@ -105,4 +105,27 @@ type MergedFinding struct {
 	Unmapped       bool        `json:"unmapped,omitempty"`
 	Members        []Finding   `json:"members"`
 	Fingerprint    string      `json:"fingerprint"`
+
+	// Advisory enrichment (opt-in via --advice). These are PRESENTATION-ONLY:
+	// they are populated after consensus, never feed CorrelationKey/Fingerprint/
+	// Confidence or the gate, and stay nil/empty unless enrichment ran.
+	Remediation *Remediation `json:"remediation,omitempty"`
+	References  []DocRef     `json:"references,omitempty"`
+}
+
+// Remediation is a suggested fix for a finding. In Phase 0 it is a curated,
+// deterministic template keyed by the finding's canonical control (Source
+// "template"); a later phase may add AI-generated, verified fixes (Source "ai").
+type Remediation struct {
+	Title   string `json:"title,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	Snippet string `json:"snippet,omitempty"` // illustrative fix snippet (not an exact diff)
+	Source  string `json:"source"`            // "template" (deterministic) — never guessed
+}
+
+// DocRef is an external reference (e.g. an OWASP cheat sheet) attached to a
+// finding to ground the remediation in an authoritative, citable source.
+type DocRef struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
 }

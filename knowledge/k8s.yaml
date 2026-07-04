@@ -1,0 +1,117 @@
+# knowledge/k8s.yaml — Phase 0 advisory pack for Kubernetes posture (deterministic).
+# Keyed by the Kubescape C-#### hub the crosswalk uses. Snippets are illustrative
+# pod/container securityContext fragments.
+schemaVersion: 1
+entries:
+  - match:
+      canonicalControl: [C-0057]   # privileged container
+    remediation:
+      title: "Não rodar container privilegiado"
+      summary: "Remova privileged (ou defina false); containers privilegiados têm acesso quase total ao host."
+      snippet: |
+        securityContext:
+          privileged: false
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0016]   # allowPrivilegeEscalation
+    remediation:
+      title: "Bloquear escalonamento de privilégios"
+      summary: "Defina allowPrivilegeEscalation: false no securityContext do container."
+      snippet: |
+        securityContext:
+          allowPrivilegeEscalation: false
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0013]   # runAsNonRoot
+    remediation:
+      title: "Rodar como usuário não-root"
+      summary: "Defina runAsNonRoot: true (e um runAsUser não-zero)."
+      snippet: |
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0017]   # readOnlyRootFilesystem
+    remediation:
+      title: "Usar root filesystem somente-leitura"
+      summary: "Defina readOnlyRootFilesystem: true e monte volumes graváveis onde necessário."
+      snippet: |
+        securityContext:
+          readOnlyRootFilesystem: true
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0046]   # dangerous/added capabilities
+    remediation:
+      title: "Descartar todas as Linux capabilities e adicionar só o necessário"
+      summary: "Faça drop de ALL e adicione apenas capabilities estritamente requeridas."
+      snippet: |
+        securityContext:
+          capabilities:
+            drop: ["ALL"]
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0041]   # hostNetwork
+    remediation:
+      title: "Não compartilhar a rede do host"
+      summary: "Defina hostNetwork: false no pod spec."
+      snippet: |
+        spec:
+          hostNetwork: false
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0038]   # host PID / IPC namespaces
+    remediation:
+      title: "Não compartilhar namespaces PID/IPC do host"
+      summary: "Defina hostPID: false e hostIPC: false no pod spec."
+      snippet: |
+        spec:
+          hostPID: false
+          hostIPC: false
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0260, C-0270, C-0271]   # resource limits / requests
+    remediation:
+      title: "Definir requests e limits de CPU/memória"
+      summary: "Limites evitam DoS por exaustão de recursos e ruído entre workloads."
+      snippet: |
+        resources:
+          requests: { cpu: "100m", memory: "128Mi" }
+          limits:   { cpu: "500m", memory: "512Mi" }
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [C-0012]   # secrets in env
+    remediation:
+      title: "Não expor segredos em variáveis de ambiente em texto claro"
+      summary: "Monte Secrets como arquivos (volume) ou use um secrets manager, em vez de env literais."
+      snippet: |
+        envFrom:
+          - secretRef:
+              name: app-secrets
+    references:
+      - title: "OWASP Secrets Management Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"

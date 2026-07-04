@@ -1,0 +1,46 @@
+# knowledge/categories.yaml — Phase 0 broad fallbacks by semantic category and by
+# finding type. These attach OWASP references (no snippet) when no control-specific
+# entry matched, so every finding of a known kind still gets an authoritative link.
+schemaVersion: 1
+entries:
+  # ── by semantic category (crosswalk category fallback) ──
+  - match: { category: [encryption] }
+    references:
+      - title: "OWASP Transport Layer Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
+
+  - match: { category: [iam] }
+    references:
+      - title: "OWASP Authorization Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+
+  - match: { category: [logging] }
+    references:
+      - title: "OWASP Logging Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+
+  # ── by finding type (always-present safety net) ──
+  - match: { type: [VULN] }
+    references:
+      - title: "OWASP Top 10 A06:2021 — Vulnerable and Outdated Components"
+        url: "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
+
+  - match: { type: [SECRET] }
+    references:
+      - title: "OWASP Secrets Management Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+
+  - match: { type: [MISCONFIG] }
+    references:
+      - title: "OWASP Top 10 A05:2021 — Security Misconfiguration"
+        url: "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
+
+  - match: { type: [K8S_POSTURE] }
+    references:
+      - title: "OWASP Kubernetes Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+
+  - match: { type: [IMG_HARDENING] }
+    references:
+      - title: "OWASP Docker Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
