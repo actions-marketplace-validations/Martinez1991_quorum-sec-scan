@@ -17,6 +17,7 @@ import (
 	"github.com/quorum-sec/quorum/internal/cache"
 	"github.com/quorum-sec/quorum/internal/correlate"
 	"github.com/quorum-sec/quorum/internal/crosswalk"
+	"github.com/quorum-sec/quorum/internal/enrich"
 	"github.com/quorum-sec/quorum/internal/filter"
 	"github.com/quorum-sec/quorum/internal/model"
 	"github.com/quorum-sec/quorum/internal/orchestrator"
@@ -34,11 +35,13 @@ type scanFlags struct {
 	minSev     string
 	baseline   string
 	crosswalk  string
+	knowledge  string
 	cachePath  string
 	metrics    string
 	logFormat  string
 	timeout    time.Duration
 	offline    bool
+	advice     bool
 	quiet      bool
 }
 
@@ -66,11 +69,13 @@ func newScanCmd() *cobra.Command {
 	fl.StringVar(&f.minSev, "min-severity", "", "drop findings below this severity from the report/gating: critical|high|medium|low")
 	fl.StringVar(&f.baseline, "baseline", ".quorumignore", "baseline file of fingerprints/correlationKeys to suppress")
 	fl.StringVar(&f.crosswalk, "crosswalk", "./crosswalk", "directory of crosswalk mapping files")
+	fl.StringVar(&f.knowledge, "knowledge", "./knowledge", "directory of advisory knowledge-pack files (remediation templates + OWASP refs)")
 	fl.StringVar(&f.cachePath, "cache", defaultCachePath(), "alias resolver cache file")
 	fl.StringVar(&f.metrics, "metrics", "", "write Prometheus text-format metrics to this file (telemetry)")
 	fl.StringVar(&f.logFormat, "log-format", "text", "progress log format: text|json")
 	fl.DurationVar(&f.timeout, "timeout", 5*time.Minute, "per-scanner timeout")
 	fl.BoolVar(&f.offline, "offline", false, "disable OSV alias lookups (use scanner-local aliases + cache only)")
+	fl.BoolVar(&f.advice, "advice", false, "attach deterministic remediation templates + OWASP references to findings (advisory, does not affect gating)")
 	fl.BoolVarP(&f.quiet, "quiet", "q", false, "suppress progress logs on stderr")
 	return cmd
 }
@@ -172,6 +177,21 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	if fr.SuppressedBaseline > 0 || fr.SuppressedSeverity > 0 {
 		logf("filtered: %d suppressed by baseline (%d entries), %d below min-severity %s",
 			fr.SuppressedBaseline, baseline.Len(), fr.SuppressedSeverity, minSeverity)
+	}
+
+	// Optional advisory enrichment (--advice): attach deterministic remediation
+	// templates + OWASP references. Purely presentational — it runs after
+	// consensus and gating inputs are fixed, and never mutates correlationKey /
+	// fingerprint / confidence / severity. Without --advice the report is
+	// byte-identical to before.
+	if f.advice {
+		kwDir := resolveKnowledgeDir(f.knowledge, cmd.Flags().Changed("knowledge"))
+		kb, err := enrich.Load(kwDir)
+		if err != nil {
+			return fmt.Errorf("loading knowledge pack: %w", err)
+		}
+		n := kb.Enrich(res.Merged)
+		logf("advice: knowledge=%d entries (%s) → %d findings enriched", kb.Len(), kwDir, n)
 	}
 
 	if err := emit(cmd, res, format, f.output); err != nil {
@@ -292,6 +312,25 @@ func resolveCrosswalkDir(dir string, changed bool) string {
 func isDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
+}
+
+// bundledKnowledgeDir is where the Docker images ship the default advisory pack.
+const bundledKnowledgeDir = "/opt/quorum/knowledge"
+
+// resolveKnowledgeDir mirrors resolveCrosswalkDir: honor an explicit --knowledge,
+// else prefer ./knowledge, else fall back to the image-bundled pack so
+// `docker run … scan . --advice` from any workdir still finds the templates.
+func resolveKnowledgeDir(dir string, changed bool) string {
+	if changed {
+		return dir
+	}
+	if isDir(dir) {
+		return dir
+	}
+	if isDir(bundledKnowledgeDir) {
+		return bundledKnowledgeDir
+	}
+	return dir
 }
 
 // defaultMaxTargetBytes bounds the on-disk size of a repo/k8s target. It is a

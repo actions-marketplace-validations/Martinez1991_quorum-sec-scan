@@ -1,0 +1,234 @@
+# knowledge/aws.yaml — Phase 0 advisory pack for AWS controls (deterministic, no AI).
+# Keyed by the AVD canonical control the crosswalk already resolves. Snippets are
+# ILLUSTRATIVE Terraform (not an exact diff); references are authoritative OWASP.
+schemaVersion: 1
+entries:
+  - match:
+      canonicalControl: [AVD-AWS-0088]   # S3 server-side encryption at rest
+      category: [encryption]
+    remediation:
+      title: "Habilitar criptografia em repouso (SSE) no bucket S3"
+      summary: "Defina a criptografia server-side padrão do bucket (preferencialmente com KMS/CMK)."
+      snippet: |
+        resource "aws_s3_bucket_server_side_encryption_configuration" "example" {
+          bucket = aws_s3_bucket.example.id
+          rule {
+            apply_server_side_encryption_by_default {
+              sse_algorithm     = "aws:kms"
+              kms_master_key_id = aws_kms_key.example.arn
+            }
+          }
+        }
+    references:
+      - title: "OWASP Top 10 A02:2021 — Cryptographic Failures"
+        url: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0132]   # S3 encryption with customer-managed KMS key
+    remediation:
+      title: "Usar chave gerenciada pelo cliente (CMK/KMS) na criptografia do S3"
+      summary: "Troque a SSE padrão (SSE-S3) por SSE-KMS com uma CMK sob seu controle."
+      snippet: |
+        apply_server_side_encryption_by_default {
+          sse_algorithm     = "aws:kms"
+          kms_master_key_id = aws_kms_key.example.arn
+        }
+    references:
+      - title: "OWASP Top 10 A02:2021 — Cryptographic Failures"
+        url: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0092, AVD-AWS-0094]   # S3 public ACL / public access block
+      category: [public-access]
+    remediation:
+      title: "Bloquear acesso público ao bucket S3"
+      summary: "Habilite todos os controles de block public access e evite ACLs públicas."
+      snippet: |
+        resource "aws_s3_bucket_public_access_block" "example" {
+          bucket                  = aws_s3_bucket.example.id
+          block_public_acls       = true
+          block_public_policy     = true
+          ignore_public_acls      = true
+          restrict_public_buckets = true
+        }
+    references:
+      - title: "OWASP Top 10 A01:2021 — Broken Access Control"
+        url: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0090]   # S3 versioning
+      category: [data-protection]
+    remediation:
+      title: "Habilitar versionamento no bucket S3"
+      summary: "Versionamento protege contra sobrescrita/exclusão acidental e ransomware."
+      snippet: |
+        resource "aws_s3_bucket_versioning" "example" {
+          bucket = aws_s3_bucket.example.id
+          versioning_configuration { status = "Enabled" }
+        }
+    references:
+      - title: "OWASP Top 10 A08:2021 — Software and Data Integrity Failures"
+        url: "https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0089]   # S3 access logging
+      category: [logging]
+    remediation:
+      title: "Habilitar logging de acesso no bucket S3"
+      summary: "Direcione os logs de acesso para um bucket de log dedicado."
+      snippet: |
+        resource "aws_s3_bucket_logging" "example" {
+          bucket        = aws_s3_bucket.example.id
+          target_bucket = aws_s3_bucket.logs.id
+          target_prefix = "s3-access/"
+        }
+    references:
+      - title: "OWASP Top 10 A09:2021 — Security Logging and Monitoring Failures"
+        url: "https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0057, AVD-AWS-0345, AVD-AWS-0167]   # IAM wildcard / inline / user-attached
+      category: [iam]
+    remediation:
+      title: "Aplicar least-privilege nas políticas IAM"
+      summary: "Evite Action/Resource curinga ('*'); prefira managed policies anexadas a roles/groups, não a usuários."
+      snippet: |
+        statement {
+          effect    = "Allow"
+          actions   = ["s3:GetObject"]
+          resources = ["arn:aws:s3:::example-bucket/*"]
+        }
+    references:
+      - title: "OWASP Authorization Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+      - title: "OWASP Top 10 A01:2021 — Broken Access Control"
+        url: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0026]   # EBS volume encryption
+    remediation:
+      title: "Criptografar volume EBS em repouso"
+      summary: "Defina encrypted = true (e, idealmente, uma CMK KMS)."
+      snippet: |
+        resource "aws_ebs_volume" "example" {
+          availability_zone = "us-east-1a"
+          size              = 20
+          encrypted         = true
+          kms_key_id        = aws_kms_key.example.arn
+        }
+    references:
+      - title: "OWASP Top 10 A02:2021 — Cryptographic Failures"
+        url: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0107]   # Security group unrestricted ingress
+      category: [network]
+    remediation:
+      title: "Restringir ingresso do Security Group"
+      summary: "Evite 0.0.0.0/0 em portas sensíveis; limite a CIDRs conhecidos."
+      snippet: |
+        ingress {
+          from_port   = 443
+          to_port     = 443
+          protocol    = "tcp"
+          cidr_blocks = ["10.0.0.0/16"]
+        }
+    references:
+      - title: "OWASP Top 10 A01:2021 — Broken Access Control"
+        url: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0080]   # RDS storage encryption
+    remediation:
+      title: "Criptografar armazenamento do RDS em repouso"
+      summary: "Defina storage_encrypted = true (com CMK KMS quando possível)."
+      snippet: |
+        resource "aws_db_instance" "example" {
+          storage_encrypted = true
+          kms_key_id        = aws_kms_key.example.arn
+        }
+    references:
+      - title: "OWASP Top 10 A02:2021 — Cryptographic Failures"
+        url: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0180]   # RDS publicly accessible
+    remediation:
+      title: "Tornar a instância RDS não pública"
+      summary: "Defina publicly_accessible = false e mantenha o banco em subnets privadas."
+      snippet: |
+        resource "aws_db_instance" "example" {
+          publicly_accessible = false
+        }
+    references:
+      - title: "OWASP Top 10 A01:2021 — Broken Access Control"
+        url: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0065]   # KMS key auto-rotation
+    remediation:
+      title: "Habilitar rotação automática da chave KMS"
+      summary: "Defina enable_key_rotation = true na CMK."
+      snippet: |
+        resource "aws_kms_key" "example" {
+          enable_key_rotation = true
+        }
+    references:
+      - title: "OWASP Top 10 A02:2021 — Cryptographic Failures"
+        url: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0178]   # VPC flow logs
+    remediation:
+      title: "Habilitar VPC Flow Logs"
+      summary: "Capture o tráfego de rede da VPC para auditoria e detecção."
+      snippet: |
+        resource "aws_flow_log" "example" {
+          vpc_id          = aws_vpc.example.id
+          traffic_type    = "ALL"
+          log_destination = aws_cloudwatch_log_group.example.arn
+          iam_role_arn    = aws_iam_role.flow.arn
+        }
+    references:
+      - title: "OWASP Top 10 A09:2021 — Security Logging and Monitoring Failures"
+        url: "https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0015]   # CloudTrail log encryption with CMK
+    remediation:
+      title: "Criptografar logs do CloudTrail com CMK"
+      summary: "Defina kms_key_id no trail para cifrar os logs em repouso."
+      snippet: |
+        resource "aws_cloudtrail" "example" {
+          kms_key_id = aws_kms_key.example.arn
+        }
+    references:
+      - title: "OWASP Top 10 A09:2021 — Security Logging and Monitoring Failures"
+        url: "https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0016]   # CloudTrail log file validation
+      category: [integrity]
+    remediation:
+      title: "Habilitar validação de integridade dos logs do CloudTrail"
+      summary: "Defina enable_log_file_validation = true para detectar adulteração."
+      snippet: |
+        resource "aws_cloudtrail" "example" {
+          enable_log_file_validation = true
+        }
+    references:
+      - title: "OWASP Top 10 A08:2021 — Software and Data Integrity Failures"
+        url: "https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AWS-0014]   # CloudTrail enabled in all regions
+    remediation:
+      title: "Habilitar CloudTrail multi-região"
+      summary: "Defina is_multi_region_trail = true para cobrir todas as regiões."
+      snippet: |
+        resource "aws_cloudtrail" "example" {
+          is_multi_region_trail = true
+        }
+    references:
+      - title: "OWASP Top 10 A09:2021 — Security Logging and Monitoring Failures"
+        url: "https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/"

@@ -32,22 +32,43 @@ type xmlScanner struct {
 }
 
 type xmlFinding struct {
-	Type           string   `xml:"type,attr"`
-	Severity       string   `xml:"severity,attr"`
-	DetectionCount int      `xml:"detectionCount,attr"`
-	Confidence     float64  `xml:"confidence,attr"`
-	Unmapped       bool     `xml:"unmapped,attr,omitempty"`
-	Fingerprint    string   `xml:"fingerprint,attr"`
-	CorrelationKey string   `xml:"correlationKey"`
-	Title          string   `xml:"title"`
-	DetectedBy     []string `xml:"detectedBy>scanner"`
-	Locations      []xmlLoc `xml:"locations>location,omitempty"`
+	Type           string          `xml:"type,attr"`
+	Severity       string          `xml:"severity,attr"`
+	DetectionCount int             `xml:"detectionCount,attr"`
+	Confidence     float64         `xml:"confidence,attr"`
+	Unmapped       bool            `xml:"unmapped,attr,omitempty"`
+	Fingerprint    string          `xml:"fingerprint,attr"`
+	CorrelationKey string          `xml:"correlationKey"`
+	Title          string          `xml:"title"`
+	DetectedBy     []string        `xml:"detectedBy>scanner"`
+	Locations      []xmlLoc        `xml:"locations>location,omitempty"`
+	Remediation    *xmlRemediation `xml:"remediation,omitempty"`
+	References     *xmlRefs        `xml:"references,omitempty"`
+}
+
+// xmlRefs is a pointer-wrapped list so the <references> element is omitted
+// entirely when a finding was not enriched (a bare `parent>child,omitempty`
+// still emits an empty wrapper, which would break byte-identical output).
+type xmlRefs struct {
+	Reference []xmlRef `xml:"reference"`
 }
 
 type xmlLoc struct {
 	File      string `xml:"file,attr,omitempty"`
 	StartLine int    `xml:"startLine,attr,omitempty"`
 	EndLine   int    `xml:"endLine,attr,omitempty"`
+}
+
+type xmlRemediation struct {
+	Source  string `xml:"source,attr"`
+	Title   string `xml:"title,omitempty"`
+	Summary string `xml:"summary,omitempty"`
+	Snippet string `xml:"snippet,omitempty"`
+}
+
+type xmlRef struct {
+	Title string `xml:"title,attr,omitempty"`
+	URL   string `xml:",chardata"`
 }
 
 func writeXML(w io.Writer, res *orchestrator.Result) error {
@@ -86,6 +107,21 @@ func writeXML(w io.Writer, res *orchestrator.Result) error {
 			f.Locations = append(f.Locations, xmlLoc{
 				File: mem.Location.File, StartLine: mem.Location.StartLine, EndLine: mem.Location.EndLine,
 			})
+		}
+		if m.Remediation != nil {
+			f.Remediation = &xmlRemediation{
+				Source:  m.Remediation.Source,
+				Title:   m.Remediation.Title,
+				Summary: m.Remediation.Summary,
+				Snippet: m.Remediation.Snippet,
+			}
+		}
+		if len(m.References) > 0 {
+			refs := &xmlRefs{}
+			for _, r := range m.References {
+				refs.Reference = append(refs.Reference, xmlRef{Title: r.Title, URL: r.URL})
+			}
+			f.References = refs
 		}
 		rep.Findings = append(rep.Findings, f)
 	}

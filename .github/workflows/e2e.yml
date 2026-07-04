@@ -130,6 +130,26 @@ jobs:
             echo "::error::no cross-engine K8s posture consensus reached"; exit 1
           fi
 
+      - name: Advisory enrichment (--advice attaches remediation + OWASP refs)
+        run: |
+          set -euo pipefail
+          # Phase 0: deterministic remediation templates + OWASP references, no AI.
+          quorum scan examples/terraform --type repo \
+            --scanners trivy,checkov,terrascan --format json --output advice.json --offline --advice
+          echo "--- findings with a remediation template ---"
+          jq -r '.findings[] | select(.remediation != null)
+                 | "\(.remediation.source)\t\(.members[0].canonicalControl // .type)\t\(.remediation.title)"' advice.json | head -20
+          rem=$(jq '[.findings[] | select(.remediation != null)] | length' advice.json)
+          owasp=$(jq '[.findings[] | select(any(.references[]?; .url | test("owasp.org")))] | length' advice.json)
+          echo "remediations=$rem owaspRefs=$owasp"
+          if [ "$rem" -lt 1 ] || [ "$owasp" -lt 1 ]; then
+            echo "::error::--advice attached no remediation/OWASP references"; exit 1
+          fi
+          # The template source must be deterministic, never AI, in Phase 0.
+          if jq -e '.findings[] | select(.remediation.source != "template" and .remediation != null)' advice.json >/dev/null; then
+            echo "::error::unexpected non-template remediation source in Phase 0"; exit 1
+          fi
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -139,4 +159,5 @@ jobs:
             iac.json
             sca.json
             k8s.json
+            advice.json
           if-no-files-found: ignore
