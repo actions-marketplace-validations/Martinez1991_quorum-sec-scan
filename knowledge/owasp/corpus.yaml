@@ -12,7 +12,7 @@
 # lexical retriever. A build-time step may add per-chunk `embedding:` vectors to
 # enable the semantic retriever without changing this pinned content digest domain.
 schemaVersion: 1
-digest: "sha256:1a82ae84f84c3390e6f3701bb5e9364471a0aa431c3f880ccf389d087353a011"
+digest: "sha256:1578507ffd0117fff4e61cf4d1083a8b33fe516bc6db4244163c9ccbf12b860a"
 chunks:
   - id: owasp-a01-access-control
     title: "OWASP Top 10 A01:2021 — Broken Access Control"
@@ -129,3 +129,43 @@ chunks:
     text: >-
       Build minimal, pinned images, run as a non-root USER, add a HEALTHCHECK, avoid
       embedding secrets, and prefer COPY over ADD. Pin base images by version or digest.
+
+  - id: owasp-cs-iac
+    title: "OWASP Infrastructure as Code Security Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Infrastructure_as_Code_Security_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [iac, terraform, cloudformation, misconfiguration, hardening, scanning, drift, modules]
+    text: >-
+      Secure infrastructure as code: scan templates for misconfigurations in CI, enforce
+      least privilege and encryption by default, pin module/provider versions, keep state
+      and secrets out of the repo, and review changes before apply.
+
+  - id: owasp-a04-design
+    title: "OWASP Top 10 A04:2021 — Insecure Design"
+    url: "https://owasp.org/Top10/A04_2021-Insecure_Design/"
+    section: "Top 10"
+    keywords: [design, threat, modeling, defaults, secure, architecture, least, privilege]
+    text: >-
+      Insecure design is a broad class of weaknesses from missing or ineffective control
+      design. Use threat modeling, secure defaults, and defense in depth so misconfigurations
+      and abuse cases are prevented by architecture, not just patched later.
+
+  - id: owasp-cs-attack-surface
+    title: "OWASP Attack Surface Analysis Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Attack_Surface_Analysis_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [exposure, surface, network, ports, ingress, firewall, public, entrypoints]
+    text: >-
+      Minimize the attack surface: enumerate entry points (open ports, public endpoints,
+      ingress rules), remove what is not needed, and restrict exposure to the smallest set
+      of sources. Every open path is a control to review.
+
+  - id: owasp-cs-authentication
+    title: "OWASP Authentication Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [authentication, identity, credentials, mfa, iam, database, ssl, login]
+    text: >-
+      Authenticate strongly: prefer managed identities over long-lived credentials, require
+      TLS for authentication traffic, enable MFA, and enforce database/service authentication
+      rather than anonymous or shared access.

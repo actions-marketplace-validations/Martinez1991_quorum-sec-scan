@@ -1,0 +1,46 @@
+# knowledge/azure.yaml — Phase 0 advisory pack for Azure controls (deterministic).
+# Keyed by the AVD-AZU canonical control the crosswalk resolves. Snippets are
+# illustrative Terraform (azurerm); references are authoritative OWASP.
+schemaVersion: 1
+entries:
+  - match:
+      canonicalControl: [AVD-AZU-0059]   # Storage account secure transfer (HTTPS only)
+      category: [encryption]
+    remediation:
+      title: "Exigir transferência segura (HTTPS) na Storage Account"
+      summary: "Force HTTPS para dados em trânsito na storage account."
+      snippet: |
+        resource "azurerm_storage_account" "example" {
+          enable_https_traffic_only = true
+        }
+    references:
+      - title: "OWASP Top 10 A02:2021 — Cryptographic Failures"
+        url: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+
+  - match:
+      canonicalControl: [AVD-AZU-0011]   # Storage account minimum TLS version
+    remediation:
+      title: "Definir versão mínima de TLS na Storage Account"
+      summary: "Use TLS 1.2+ para evitar protocolos obsoletos."
+      snippet: |
+        resource "azurerm_storage_account" "example" {
+          min_tls_version = "TLS1_2"
+        }
+    references:
+      - title: "OWASP Transport Layer Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [AVD-AZU-0016]   # Key Vault purge protection
+      category: [data-protection]
+    remediation:
+      title: "Habilitar purge protection no Key Vault"
+      summary: "Protege segredos/chaves contra exclusão permanente acidental ou maliciosa."
+      snippet: |
+        resource "azurerm_key_vault" "example" {
+          purge_protection_enabled   = true
+          soft_delete_retention_days = 90
+        }
+    references:
+      - title: "OWASP Secrets Management Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"

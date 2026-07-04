@@ -1,0 +1,89 @@
+# knowledge/gcp.yaml — Phase 0 advisory pack for GCP controls (deterministic).
+# Keyed by the AVD-GCP canonical control the crosswalk resolves. Snippets are
+# illustrative Terraform (google); references are authoritative OWASP.
+schemaVersion: 1
+entries:
+  - match:
+      canonicalControl: [AVD-GCP-0002]   # Storage bucket uniform (bucket-level) access
+      category: [public-access]
+    remediation:
+      title: "Habilitar acesso uniforme (bucket-level) no bucket GCS"
+      summary: "Uniform access desabilita ACLs por objeto e centraliza a autorização via IAM."
+      snippet: |
+        resource "google_storage_bucket" "example" {
+          uniform_bucket_level_access = true
+        }
+    references:
+      - title: "OWASP Top 10 A01:2021 — Broken Access Control"
+        url: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+
+  - match:
+      canonicalControl: [AVD-GCP-0078]   # Storage bucket versioning
+      category: [data-protection]
+    remediation:
+      title: "Habilitar versionamento no bucket GCS"
+      summary: "Protege contra sobrescrita/exclusão acidental."
+      snippet: |
+        resource "google_storage_bucket" "example" {
+          versioning { enabled = true }
+        }
+    references:
+      - title: "OWASP Top 10 A08:2021 — Software and Data Integrity Failures"
+        url: "https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/"
+
+  - match:
+      canonicalControl: [AVD-GCP-0077]   # Storage bucket access logging
+      category: [logging]
+    remediation:
+      title: "Habilitar logging de acesso no bucket GCS"
+      summary: "Direcione os logs de acesso para um bucket dedicado."
+      snippet: |
+        resource "google_storage_bucket" "example" {
+          logging { log_bucket = google_storage_bucket.logs.name }
+        }
+    references:
+      - title: "OWASP Top 10 A09:2021 — Security Logging and Monitoring Failures"
+        url: "https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/"
+
+  - match:
+      canonicalControl: [AVD-GCP-0070, AVD-GCP-0071]   # Firewall RDP/SSH not restricted
+      category: [network]
+    remediation:
+      title: "Restringir SSH/RDP no firewall GCP"
+      summary: "Não exponha 22/3389 a 0.0.0.0/0; limite a source_ranges conhecidos."
+      snippet: |
+        resource "google_compute_firewall" "example" {
+          allow { protocol = "tcp"; ports = ["22"] }
+          source_ranges = ["10.0.0.0/8"]
+        }
+    references:
+      - title: "OWASP Top 10 A01:2021 — Broken Access Control"
+        url: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+
+  - match:
+      canonicalControl: [AVD-GCP-0015]   # Cloud SQL requires SSL
+      category: [encryption]
+    remediation:
+      title: "Exigir SSL no Cloud SQL"
+      summary: "Force conexões TLS ao banco."
+      snippet: |
+        resource "google_sql_database_instance" "example" {
+          settings { ip_configuration { require_ssl = true } }
+        }
+    references:
+      - title: "OWASP Transport Layer Security Cheat Sheet"
+        url: "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
+
+  - match:
+      canonicalControl: [AVD-GCP-0024]   # Cloud SQL automated backups
+      category: [reliability]
+    remediation:
+      title: "Habilitar backups automáticos no Cloud SQL"
+      summary: "Backups automáticos protegem contra perda de dados."
+      snippet: |
+        resource "google_sql_database_instance" "example" {
+          settings { backup_configuration { enabled = true } }
+        }
+    references:
+      - title: "OWASP Top 10 A08:2021 — Software and Data Integrity Failures"
+        url: "https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/"
