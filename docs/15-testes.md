@@ -28,6 +28,7 @@ flowchart TB
 | Unitário | `internal/**/<pkg>_test.go`, `cmd/quorum/scan_test.go` | Sim | `go test -race -covermode=atomic ./...` (ci.yml) | Sim |
 | Contract (parsers, 12 adapters) | `internal/adapter/adapter_test.go` + `realdata_test.go` vs `internal/adapter/testdata/*.json` | Sim (fixtures versionadas) | `go test ./...` | Sim |
 | Integração (pipeline + crosswalk) | `internal/adapter/realdata_test.go`, `internal/correlate/pipeline_test.go`, `internal/crosswalk/crosswalk_test.go` | Sim (fixtures + crosswalk real do repo) | `go test ./...` | Sim |
+| **Evals da camada advisory** | `internal/evals/` (golden cases → cobertura de remediação, relevância de refs OWASP, taxa do verify-the-fix) | Sim (sem modelo — fakes + pack/corpus reais) | `go test ./...` | Sim |
 | E2E (consenso real) | `.github/workflows/e2e.yml` | Não (rede/DBs externos) | GitHub Actions | Sim (push/PR/manual) |
 
 ---
