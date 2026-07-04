@@ -148,6 +148,14 @@ inputs:
     description: "Max findings sent to the AI provider per run (0 = no cap)."
     required: false
     default: ""
+  advice-cache:
+    description: >-
+      Path (relative to working-directory) for the AI advice cache, so repeated
+      runs reuse a finding's recommendation instead of re-querying the model. Put
+      it under the workspace (e.g. .quorum/advice.json) and persist it with
+      actions/cache for reproducibility across runs.
+    required: false
+    default: ""
   fix:
     description: >-
       AI suggested-fix mode (Phase 1): off | suggest. "suggest" emits a patch that
@@ -233,6 +241,7 @@ runs:
         ADVICE_MODEL: ${{ inputs.advice-model }}
         ADVICE_EMBED_MODEL: ${{ inputs.advice-embed-model }}
         ADVICE_MAX: ${{ inputs.advice-max }}
+        ADVICE_CACHE: ${{ inputs.advice-cache }}
         ADVICE_ALLOW_EGRESS: ${{ inputs.advice-allow-egress }}
         ADVICE_API_KEY: ${{ inputs.advice-api-key }}
         FIX: ${{ inputs.fix }}
@@ -264,6 +273,7 @@ runs:
             [ -n "$ADVICE_MODEL" ]        && args+=(--advice-model "$ADVICE_MODEL")
             [ -n "$ADVICE_EMBED_MODEL" ]  && args+=(--advice-embed-model "$ADVICE_EMBED_MODEL")
             [ -n "$ADVICE_MAX" ]          && args+=(--advice-max "$ADVICE_MAX")
+            [ -n "$ADVICE_CACHE" ]        && args+=(--advice-cache "$ADVICE_CACHE")
             [ "$ADVICE_ALLOW_EGRESS" = "true" ] && args+=(--advice-allow-egress)
             if [ "$ADVICE_PROVIDER" = "remote" ]; then
               # Remote: forward the API key as an env var (never on the CLI/logs).
