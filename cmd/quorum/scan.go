@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/quorum-sec/quorum/internal/adapter"
+	"github.com/quorum-sec/quorum/internal/advisor"
 	"github.com/quorum-sec/quorum/internal/alias"
 	"github.com/quorum-sec/quorum/internal/cache"
 	"github.com/quorum-sec/quorum/internal/correlate"
@@ -27,22 +28,28 @@ import (
 )
 
 type scanFlags struct {
-	targetType string
-	scanners   string
-	format     string
-	output     string
-	failOn     string
-	minSev     string
-	baseline   string
-	crosswalk  string
-	knowledge  string
-	cachePath  string
-	metrics    string
-	logFormat  string
-	timeout    time.Duration
-	offline    bool
-	advice     bool
-	quiet      bool
+	targetType     string
+	scanners       string
+	format         string
+	output         string
+	failOn         string
+	minSev         string
+	baseline       string
+	crosswalk      string
+	knowledge      string
+	cachePath      string
+	metrics        string
+	logFormat      string
+	timeout        time.Duration
+	offline        bool
+	advice         bool
+	adviceProvider string
+	adviceEndpoint string
+	adviceModel    string
+	adviceCache    string
+	adviceMax      int
+	fix            string
+	quiet          bool
 }
 
 func newScanCmd() *cobra.Command {
@@ -76,6 +83,12 @@ func newScanCmd() *cobra.Command {
 	fl.DurationVar(&f.timeout, "timeout", 5*time.Minute, "per-scanner timeout")
 	fl.BoolVar(&f.offline, "offline", false, "disable OSV alias lookups (use scanner-local aliases + cache only)")
 	fl.BoolVar(&f.advice, "advice", false, "attach deterministic remediation templates + OWASP references to findings (advisory, does not affect gating)")
+	fl.StringVar(&f.adviceProvider, "advice-provider", "none", "AI recommendation provider: none|local (local = on-host OpenAI-compatible endpoint, e.g. Ollama)")
+	fl.StringVar(&f.adviceEndpoint, "advice-endpoint", "http://localhost:11434/v1", "OpenAI-compatible base URL for --advice-provider=local")
+	fl.StringVar(&f.adviceModel, "advice-model", "qwen2.5-coder:7b", "model id for --advice-provider=local")
+	fl.StringVar(&f.adviceCache, "advice-cache", defaultAdviceCachePath(), "cache file for AI advice (keyed by fingerprint+model)")
+	fl.IntVar(&f.adviceMax, "advice-max", 50, "max findings to send to the AI provider per run (0 = no cap)")
+	fl.StringVar(&f.fix, "fix", "off", "AI suggested fix mode: off|suggest (suggest emits a verified patch; never auto-applies)")
 	fl.BoolVarP(&f.quiet, "quiet", "q", false, "suppress progress logs on stderr")
 	return cmd
 }
@@ -90,6 +103,12 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	}
 	if f.logFormat != "text" && f.logFormat != "json" {
 		return fmt.Errorf("invalid --log-format %q (want text|json)", f.logFormat)
+	}
+	if f.adviceProvider != "none" && f.adviceProvider != "local" {
+		return fmt.Errorf("invalid --advice-provider %q (want none|local)", f.adviceProvider)
+	}
+	if f.fix != "off" && f.fix != "suggest" {
+		return fmt.Errorf("invalid --fix %q (want off|suggest)", f.fix)
 	}
 	if err := checkTargetSize(tt, target); err != nil {
 		return err
@@ -192,6 +211,33 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 		}
 		n := kb.Enrich(res.Merged)
 		logf("advice: knowledge=%d entries (%s) → %d findings enriched", kb.Len(), kwDir, n)
+	}
+
+	// Phase 1 (opt-in): AI recommendations + optional verified fixes from a LOCAL
+	// model. Purely presentational, labeled, and graceful — if the model is
+	// unreachable the report simply omits advice and the scan still succeeds. The
+	// provider is on-host, so --offline does not disable it (a remote provider,
+	// which --offline would block, is a future phase).
+	if f.advice && f.adviceProvider == "local" {
+		fixMode := f.fix == "suggest"
+		var rescanner advisor.Rescanner
+		baseDir := ""
+		if fixMode && tt != adapter.TargetImage {
+			rescanner = &adapterRescanner{targetType: tt, perScanner: f.timeout}
+			baseDir = target
+		}
+		adv := advisor.New(advisor.Options{
+			Client:      advisor.NewLocalClient(f.adviceEndpoint, f.adviceModel),
+			Cache:       cache.Open(f.adviceCache),
+			Fix:         fixMode,
+			Rescanner:   rescanner,
+			BaseDir:     baseDir,
+			Logf:        logf,
+			MaxFindings: f.adviceMax,
+		})
+		logf("advice(ai): provider=local model=%s endpoint=%s fix=%s", f.adviceModel, f.adviceEndpoint, f.fix)
+		n := adv.Enrich(context.Background(), res.Merged)
+		logf("advice(ai): %d findings gained an AI recommendation", n)
 	}
 
 	if err := emit(cmd, res, format, f.output); err != nil {

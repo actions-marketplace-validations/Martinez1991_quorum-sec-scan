@@ -44,6 +44,21 @@ type xmlFinding struct {
 	Locations      []xmlLoc        `xml:"locations>location,omitempty"`
 	Remediation    *xmlRemediation `xml:"remediation,omitempty"`
 	References     *xmlRefs        `xml:"references,omitempty"`
+	Advice         *xmlAdvice      `xml:"advice,omitempty"`
+}
+
+type xmlAdvice struct {
+	Provider       string  `xml:"provider,attr"`
+	Model          string  `xml:"model,attr"`
+	Label          string  `xml:"label,attr"`
+	Recommendation string  `xml:"recommendation,omitempty"`
+	Fix            *xmlFix `xml:"fix,omitempty"`
+}
+
+type xmlFix struct {
+	File     string `xml:"file,attr"`
+	Verified bool   `xml:"verified,attr"`
+	Content  string `xml:"content,omitempty"`
 }
 
 // xmlRefs is a pointer-wrapped list so the <references> element is omitted
@@ -122,6 +137,18 @@ func writeXML(w io.Writer, res *orchestrator.Result) error {
 				refs.Reference = append(refs.Reference, xmlRef{Title: r.Title, URL: r.URL})
 			}
 			f.References = refs
+		}
+		if m.Advice != nil {
+			adv := &xmlAdvice{
+				Provider:       m.Advice.Provider,
+				Model:          m.Advice.Model,
+				Label:          m.Advice.Label,
+				Recommendation: m.Advice.Recommendation,
+			}
+			if m.Advice.Fix != nil {
+				adv.Fix = &xmlFix{File: m.Advice.Fix.File, Verified: m.Advice.Fix.Verified, Content: m.Advice.Fix.Content}
+			}
+			f.Advice = adv
 		}
 		rep.Findings = append(rep.Findings, f)
 	}

@@ -117,6 +117,9 @@ func writeSARIF(w io.Writer, res *orchestrator.Result) error {
 		if len(m.References) > 0 {
 			props["references"] = m.References
 		}
+		if m.Advice != nil {
+			props["advice"] = m.Advice // labeled "AI-generated, advisory only"
+		}
 		results = append(results, sarifResult{
 			RuleID:              ruleID,
 			Level:               sarifLevel(m.Severity),

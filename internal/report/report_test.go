@@ -103,7 +103,7 @@ func TestNoAdvisoryWithoutEnrichment(t *testing.T) {
 			t.Fatal(err)
 		}
 		out := buf.String()
-		for _, forbidden := range []string{"remediation", "references", "helpUri"} {
+		for _, forbidden := range []string{"remediation", "references", "helpUri", "advice", "AI-generated"} {
 			if strings.Contains(out, forbidden) {
 				t.Errorf("format %v leaked %q without enrichment", f, forbidden)
 			}
@@ -137,6 +137,33 @@ func TestAdvisorySurfacesWhenPresent(t *testing.T) {
 	}
 	if !strings.Contains(xmlBuf.String(), "<remediation") || !strings.Contains(xmlBuf.String(), "<reference") {
 		t.Errorf("XML missing enriched remediation/reference: %s", xmlBuf.String())
+	}
+}
+
+// AI advice, when present, surfaces in each format and stays labeled.
+func TestAIAdviceSurfaces(t *testing.T) {
+	res := sampleResult()
+	res.Merged[0].Advice = &model.Advice{
+		Recommendation: "Enable SSE on the bucket.",
+		Provider:       "local",
+		Model:          "qwen2.5-coder:7b",
+		Label:          "AI-generated, advisory only",
+		Fix:            &model.Fix{File: "main.tf", Content: "good hcl", Verified: true},
+	}
+	var sarif, xmlBuf bytes.Buffer
+	if err := Write(&sarif, res, FormatSARIF); err != nil {
+		t.Fatal(err)
+	}
+	if err := Write(&xmlBuf, res, FormatXML); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"advice", "AI-generated, advisory only", "qwen2.5-coder"} {
+		if !strings.Contains(sarif.String(), want) {
+			t.Errorf("SARIF missing advice %q", want)
+		}
+	}
+	if !strings.Contains(xmlBuf.String(), "<advice") || !strings.Contains(xmlBuf.String(), "verified=\"true\"") {
+		t.Errorf("XML missing advice/fix: %s", xmlBuf.String())
 	}
 }
 
