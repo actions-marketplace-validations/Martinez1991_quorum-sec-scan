@@ -413,6 +413,53 @@ infer: an existing path ⇒ `repo`, otherwise ⇒ `image`).
 See [action.yml](action.yml) for all inputs (`scanners`, `min-severity`,
 `baseline`, `offline`, …) and outputs (`output-file`, `exit-code`).
 
+### Advisory layer in CI (`advice: true`)
+
+The advisory layer is opt-in and **presentation-only** — it never changes the
+consensus, the fingerprints, or the gate (`fail-on`).
+
+**Phase 0 + Phase 2 — deterministic, no model (works on any runner).** Attaches
+curated remediation templates + OWASP references, and RAG retrieval from the
+bundled digest-pinned OWASP corpus (lexical). Just add `advice: true`:
+
+```yaml
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: .
+    type: repo
+    fail-on: high
+    advice: "true" # remediation templates + OWASP refs + RAG corpus (no AI)
+```
+
+**Phase 1 — local LLM recommendations + verified fixes (opt-in, needs a model).**
+Point the action at an on-host OpenAI-compatible endpoint (e.g. Ollama). The
+action adds the host-gateway mapping, so the default endpoint
+`http://host.docker.internal:11434/v1` reaches a model published on the runner:
+
+```yaml
+- name: Start a local model (Ollama)
+  run: |
+    docker run -d --name ollama -p 11434:11434 ollama/ollama
+    for i in $(seq 1 30); do curl -sf http://localhost:11434/api/tags >/dev/null && break; sleep 2; done
+    docker exec ollama ollama pull qwen2.5-coder:7b
+
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: .
+    type: repo
+    fail-on: high
+    advice: "true"
+    advice-provider: local
+    advice-model: qwen2.5-coder:7b
+    fix: suggest # emit a patch only if it passes the verify-the-fix re-scan
+```
+
+> **Note.** Phase 1 pulls a multi-GB model and runs CPU inference — slow on
+> GitHub-hosted runners; it is best on **self-hosted/GPU runners** or locally. If
+> the endpoint is unreachable the run **degrades gracefully**: the report ships
+> without AI advice (Phase 0/2 still attached) and the scan does not fail.
+> `--offline` does not disable the *local* provider (it is on-host).
+
 Ready-to-copy pipelines in [examples/ci/](examples/ci/):
 
 - [GitHub Actions — action](examples/ci/github-action.yml) — `uses:` the bundled action + upload SARIF.
