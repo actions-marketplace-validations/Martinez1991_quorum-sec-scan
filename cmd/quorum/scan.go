@@ -29,29 +29,30 @@ import (
 )
 
 type scanFlags struct {
-	targetType       string
-	scanners         string
-	format           string
-	output           string
-	failOn           string
-	minSev           string
-	baseline         string
-	crosswalk        string
-	knowledge        string
-	cachePath        string
-	metrics          string
-	logFormat        string
-	timeout          time.Duration
-	offline          bool
-	advice           bool
-	adviceProvider   string
-	adviceEndpoint   string
-	adviceModel      string
-	adviceEmbedModel string
-	adviceCache      string
-	adviceMax        int
-	fix              string
-	quiet            bool
+	targetType        string
+	scanners          string
+	format            string
+	output            string
+	failOn            string
+	minSev            string
+	baseline          string
+	crosswalk         string
+	knowledge         string
+	cachePath         string
+	metrics           string
+	logFormat         string
+	timeout           time.Duration
+	offline           bool
+	advice            bool
+	adviceProvider    string
+	adviceEndpoint    string
+	adviceModel       string
+	adviceEmbedModel  string
+	adviceCache       string
+	adviceMax         int
+	adviceAllowEgress bool
+	fix               string
+	quiet             bool
 }
 
 func newScanCmd() *cobra.Command {
@@ -85,8 +86,9 @@ func newScanCmd() *cobra.Command {
 	fl.DurationVar(&f.timeout, "timeout", 5*time.Minute, "per-scanner timeout")
 	fl.BoolVar(&f.offline, "offline", false, "disable OSV alias lookups (use scanner-local aliases + cache only)")
 	fl.BoolVar(&f.advice, "advice", false, "attach deterministic remediation templates + OWASP references to findings (advisory, does not affect gating)")
-	fl.StringVar(&f.adviceProvider, "advice-provider", "none", "AI recommendation provider: none|local (local = on-host OpenAI-compatible endpoint, e.g. Ollama)")
-	fl.StringVar(&f.adviceEndpoint, "advice-endpoint", "http://localhost:11434/v1", "OpenAI-compatible base URL for --advice-provider=local")
+	fl.StringVar(&f.adviceProvider, "advice-provider", "none", "AI recommendation provider: none|local|remote (local = on-host, e.g. Ollama; remote = external API, needs QUORUM_ADVICE_API_KEY + --advice-allow-egress)")
+	fl.BoolVar(&f.adviceAllowEgress, "advice-allow-egress", false, "consent to send findings off-host: REQUIRED for --advice-provider=remote")
+	fl.StringVar(&f.adviceEndpoint, "advice-endpoint", "http://localhost:11434/v1", "OpenAI-compatible base URL (local endpoint by default; for remote, set e.g. https://api.openai.com/v1)")
 	fl.StringVar(&f.adviceModel, "advice-model", "qwen2.5-coder:7b", "model id for --advice-provider=local")
 	fl.StringVar(&f.adviceEmbedModel, "advice-embed-model", "nomic-embed-text", "embedding model for semantic OWASP retrieval (only when the corpus ships embeddings)")
 	fl.StringVar(&f.adviceCache, "advice-cache", defaultAdviceCachePath(), "cache file for AI advice (keyed by fingerprint+model)")
@@ -107,11 +109,29 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	if f.logFormat != "text" && f.logFormat != "json" {
 		return fmt.Errorf("invalid --log-format %q (want text|json)", f.logFormat)
 	}
-	if f.adviceProvider != "none" && f.adviceProvider != "local" {
-		return fmt.Errorf("invalid --advice-provider %q (want none|local)", f.adviceProvider)
+	switch f.adviceProvider {
+	case "none", "local", "remote":
+	default:
+		return fmt.Errorf("invalid --advice-provider %q (want none|local|remote)", f.adviceProvider)
 	}
 	if f.fix != "off" && f.fix != "suggest" {
 		return fmt.Errorf("invalid --fix %q (want off|suggest)", f.fix)
+	}
+	// Remote provider guardrails (Phase 3): findings leave the host, so it is
+	// off by default and gated on explicit consent — and never over --offline.
+	if f.advice && f.adviceProvider == "remote" {
+		if f.offline {
+			return fmt.Errorf("--advice-provider=remote is disabled by --offline (a remote model would send findings off-host); use --advice-provider=local")
+		}
+		if !f.adviceAllowEgress {
+			return fmt.Errorf("--advice-provider=remote sends your findings (titles, file paths, controls) to %q; re-run with --advice-allow-egress to consent, or use --advice-provider=local", f.adviceEndpoint)
+		}
+		if os.Getenv("QUORUM_ADVICE_API_KEY") == "" {
+			return fmt.Errorf("--advice-provider=remote needs an API key in QUORUM_ADVICE_API_KEY")
+		}
+		if f.fix == "suggest" {
+			return fmt.Errorf("--fix is not allowed with --advice-provider=remote: it would upload file source. Use --advice-provider=local for fixes")
+		}
 	}
 	if err := checkTargetSize(tt, target); err != nil {
 		return err
@@ -240,13 +260,16 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 		}
 	}
 
-	// Phase 1 (opt-in): AI recommendations + optional verified fixes from a LOCAL
-	// model. Purely presentational, labeled, and graceful — if the model is
-	// unreachable the report simply omits advice and the scan still succeeds. The
-	// provider is on-host, so --offline does not disable it (a remote provider,
-	// which --offline would block, is a future phase).
-	if f.advice && f.adviceProvider == "local" {
-		fixMode := f.fix == "suggest"
+	// Phase 1/3 (opt-in): AI recommendations from a LOCAL (on-host) or REMOTE
+	// (external, consented) model. Purely presentational, labeled, and graceful —
+	// if the model is unreachable the report simply omits advice and the scan
+	// still succeeds. --offline never reaches here for remote (blocked in
+	// validation); it does not disable the on-host local provider.
+	if f.advice && (f.adviceProvider == "local" || f.adviceProvider == "remote") {
+		remote := f.adviceProvider == "remote"
+		// Fix (which re-scans a patched file locally) is only offered for the
+		// local provider; remote is recommendations-only (no source upload).
+		fixMode := f.fix == "suggest" && !remote
 		var rescanner advisor.Rescanner
 		baseDir := ""
 		if fixMode && tt != adapter.TargetImage {
@@ -257,17 +280,25 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 		if retriever != nil {
 			grounding = func(m *model.MergedFinding) string { return rag.GroundingText(retriever, m, 3) }
 		}
+		var client advisor.Client
+		if remote {
+			client = advisor.NewRemoteClient(f.adviceEndpoint, f.adviceModel, os.Getenv("QUORUM_ADVICE_API_KEY"))
+			logf("advice(ai): provider=REMOTE model=%s endpoint=%s — sending %d findings off-host (egress consented)", f.adviceModel, f.adviceEndpoint, len(res.Merged))
+		} else {
+			client = advisor.NewLocalClient(f.adviceEndpoint, f.adviceModel)
+			logf("advice(ai): provider=local model=%s endpoint=%s fix=%s", f.adviceModel, f.adviceEndpoint, f.fix)
+		}
 		adv := advisor.New(advisor.Options{
-			Client:      advisor.NewLocalClient(f.adviceEndpoint, f.adviceModel),
+			Client:      client,
 			Cache:       cache.Open(f.adviceCache),
 			Fix:         fixMode,
 			Rescanner:   rescanner,
 			BaseDir:     baseDir,
 			Logf:        logf,
 			MaxFindings: f.adviceMax,
+			Provider:    f.adviceProvider,
 			Grounding:   grounding,
 		})
-		logf("advice(ai): provider=local model=%s endpoint=%s fix=%s", f.adviceModel, f.adviceEndpoint, f.fix)
 		n := adv.Enrich(context.Background(), res.Merged)
 		logf("advice(ai): %d findings gained an AI recommendation", n)
 	}

@@ -2,7 +2,7 @@
 
 > Versão de referência: **v0.7.4** — proposta de **2026-07-04**.
 >
-> **Status: FASES 0, 1 e 2 IMPLEMENTADAS; Fase 3 forward-looking.**
+> **Status: FASES 0, 1, 2 e 3 IMPLEMENTADAS.**
 > **Fase 0** (`--advice`: templates + referências OWASP, `internal/enrich`) —
 > determinística, sem IA. **Fase 2** (RAG-as-artifact: corpus OWASP
 > **pinado por digest** em `knowledge/owasp/`, retrieval **léxico determinístico**
@@ -274,7 +274,7 @@ Sem nenhuma flag ligada, a saída é **byte-idêntica** à de hoje.
 | **0** ✅ **implementada** | Templates de remediação por `canonicalControl` + mapa controle/categoria/tipo → OWASP (Níveis A de 2 e 3). Flag `--advice`, pacote `internal/enrich`, `knowledge/*.yaml` | Não | **Zero** — 100% on-brand |
 | **1** ✅ **implementada** | `localAdvisor` (OpenAI-compatible/Ollama): recomendações + patch sob `--fix=suggest` com **verify-the-fix**, cache por fingerprint, rotulagem, degradação graciosa. Pacote `internal/advisor`; flags `--advice-provider/-endpoint/-model/-cache/-max`, `--fix` | Sim (local) | Baixo (opt-in, verificado) |
 | **2** ✅ **implementada** | RAG-as-artifact: corpus OWASP **pinado por digest** (`knowledge/owasp/`), retrieval **léxico** (default, sem modelo) + **semântico** por embeddings quando disponível; anexa referências e aterra o prompt da Fase 1. `internal/rag` | Léxico: não; semântico: local | Médio (peso/supply chain) |
-| **3** | Provedor `remote` opt-in (egress explícito, bloqueado por `--offline`) | Sim (remoto) | Médio (privacidade) |
+| **3** ✅ **implementada** | Provedor `remote` opt-in: API externa autenticada (`QUORUM_ADVICE_API_KEY`), **egress explícito** (`--advice-allow-egress`), **bloqueado por `--offline`**, **recusa `--fix`** (sem upload de código); só o finding normalizado sai. `advisor.NewRemoteClient` | Sim (remoto) | Médio (privacidade) |
 
 Recomendação: **começar pela Fase 0**, que entrega a maior fatia do valor com
 risco zero e mantém a promessa determinística intacta.

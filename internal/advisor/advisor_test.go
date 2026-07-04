@@ -215,6 +215,57 @@ func TestLocalClientOpenAIShape(t *testing.T) {
 	}
 }
 
+func TestRemoteClientSendsAuthAndLabel(t *testing.T) {
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "remote advice"}}},
+		})
+	}))
+	defer srv.Close()
+
+	c := NewRemoteClient(srv.URL, "gpt-x", "sk-test")
+	if c.Provider() != "remote" {
+		t.Errorf("provider = %q, want remote", c.Provider())
+	}
+	got, err := c.Complete(context.Background(), "s", "u")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "remote advice" {
+		t.Errorf("got %q", got)
+	}
+	if gotAuth != "Bearer sk-test" {
+		t.Errorf("Authorization = %q, want Bearer sk-test", gotAuth)
+	}
+}
+
+func TestLocalClientSendsNoAuth(t *testing.T) {
+	var hadAuth bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hadAuth = r.Header.Get("Authorization") != ""
+		json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{"content": "x"}}},
+		})
+	}))
+	defer srv.Close()
+	NewLocalClient(srv.URL, "m").Complete(context.Background(), "s", "u")
+	if hadAuth {
+		t.Error("local client must not send an Authorization header")
+	}
+}
+
+func TestProviderLabelPropagates(t *testing.T) {
+	fc := &fakeClient{fallback: "advice"}
+	a := New(Options{Client: fc, Provider: "remote"})
+	m := []model.MergedFinding{misconfig("AVD-AWS-0088", "main.tf")}
+	a.Enrich(context.Background(), m)
+	if m[0].Advice == nil || m[0].Advice.Provider != "remote" {
+		t.Fatalf("advice provider = %+v, want remote", m[0].Advice)
+	}
+}
+
 func TestLocalClientServerError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(500)
