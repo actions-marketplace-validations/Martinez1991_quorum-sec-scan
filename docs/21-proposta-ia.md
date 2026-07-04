@@ -2,13 +2,14 @@
 
 > Versão de referência: **v0.7.4** — proposta de **2026-07-04**.
 >
-> **Status: FASE 0 IMPLEMENTADA (determinística, sem IA); Fases 1–3 forward-looking.**
+> **Status: FASES 0 e 1 IMPLEMENTADAS; Fases 2–3 forward-looking.**
 > A **Fase 0** (`--advice`: templates de remediação + referências OWASP, pacote
-> `internal/enrich`, `knowledge/*.yaml`) já está no código e **não usa IA** — é
-> casamento determinístico por controle, então o Quorum permanece **100%
-> determinístico** e a afirmação "não utiliza IA" de [13-ia](13-ia.md) segue
-> válida. As **Fases 1–3** (LLM local, RAG semântico, provedor remoto) continuam
-> hipotéticas, com os guardrails abaixo.
+> `internal/enrich`) é **determinística, sem IA**. A **Fase 1**
+> (`--advice-provider=local` + `--fix=suggest`: recomendação de LLM **local** e
+> patch com _verify-the-fix_, pacote `internal/advisor`) é **opt-in e off por
+> padrão** — o núcleo do Quorum segue **100% determinístico** e, sem as flags, a
+> saída é byte-idêntica. As **Fases 2–3** (RAG semântico, provedor remoto)
+> continuam hipotéticas, com os guardrails abaixo.
 
 Cross-links: [13. IA (as-is)](13-ia.md) · [05. Modelo de dados](05-modelo-de-dados.md) ·
 [06. Interfaces (CLI)](06-interfaces-cli-e-formatos.md) · [12. Segurança](12-seguranca.md) ·
@@ -268,7 +269,7 @@ Sem nenhuma flag ligada, a saída é **byte-idêntica** à de hoje.
 | Fase | Entrega | IA? | Risco |
 |---|---|---|---|
 | **0** ✅ **implementada** | Templates de remediação por `canonicalControl` + mapa controle/categoria/tipo → OWASP (Níveis A de 2 e 3). Flag `--advice`, pacote `internal/enrich`, `knowledge/*.yaml` | Não | **Zero** — 100% on-brand |
-| **1** | `localAdvisor` (Ollama) para recomendações + contextualização de patch, com cache + verify-the-fix + rotulagem | Sim (local) | Baixo (opt-in, verificado) |
+| **1** ✅ **implementada** | `localAdvisor` (OpenAI-compatible/Ollama): recomendações + patch sob `--fix=suggest` com **verify-the-fix**, cache por fingerprint, rotulagem, degradação graciosa. Pacote `internal/advisor`; flags `--advice-provider/-endpoint/-model/-cache/-max`, `--fix` | Sim (local) | Baixo (opt-in, verificado) |
 | **2** | RAG semântico: índice OWASP embeddado como artefato pinado | Sim (local) | Médio (peso/supply chain) |
 | **3** | Provedor `remote` opt-in (egress explícito, bloqueado por `--offline`) | Sim (remoto) | Médio (privacidade) |
 

@@ -111,6 +111,28 @@ type MergedFinding struct {
 	// Confidence or the gate, and stay nil/empty unless enrichment ran.
 	Remediation *Remediation `json:"remediation,omitempty"`
 	References  []DocRef     `json:"references,omitempty"`
+	Advice      *Advice      `json:"advice,omitempty"` // Phase 1: local-LLM, opt-in
+}
+
+// Advice is the AI-generated advisory layer (Phase 1, opt-in via --advice with a
+// local model). It is ALWAYS labeled and, like Remediation/References, is
+// presentation-only: it never affects CorrelationKey/Fingerprint/Confidence,
+// severity or the gate. Absent unless a model actually produced output.
+type Advice struct {
+	Recommendation string `json:"recommendation,omitempty"` // NL triage / why-it-matters / next steps
+	Fix            *Fix   `json:"fix,omitempty"`            // suggested patch (only when --fix and verified)
+	Provider       string `json:"provider"`                 // "local"
+	Model          string `json:"model"`                    // model id the endpoint reported
+	Label          string `json:"label"`                    // "AI-generated, advisory only"
+}
+
+// Fix is an AI-proposed replacement for the offending file. It is only attached
+// when it PASSED the verify-the-fix loop: re-scanning the patched file with the
+// same scanner no longer reports the finding and the file still parses.
+type Fix struct {
+	File     string `json:"file"`
+	Content  string `json:"content,omitempty"` // proposed full replacement file content
+	Verified bool   `json:"verified"`          // always true when attached (else dropped)
 }
 
 // Remediation is a suggested fix for a finding. In Phase 0 it is a curated,

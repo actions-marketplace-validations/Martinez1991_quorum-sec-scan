@@ -150,6 +150,27 @@ jobs:
             echo "::error::unexpected non-template remediation source in Phase 0"; exit 1
           fi
 
+      - name: AI advice graceful degradation (local endpoint unreachable)
+        run: |
+          set -euo pipefail
+          # Phase 1: with no model running, --advice-provider=local must degrade —
+          # report omits AI advice and the scan STILL succeeds (never fails on the
+          # advisor). No model is available in CI, so this proves the guardrail.
+          quorum scan examples/terraform --type repo \
+            --scanners trivy,checkov --format json --output ai.json --offline \
+            --advice --advice-provider local --advice-endpoint http://127.0.0.1:9/v1
+          ai=$(jq '[.findings[] | select(.advice != null)] | length' ai.json)
+          echo "aiAdviceAttached=$ai (expected 0 — no model in CI)"
+          if [ "$ai" -ne 0 ]; then
+            echo "::error::AI advice attached without a reachable model"; exit 1
+          fi
+          # Deterministic Phase-0 enrichment must still be present alongside --advice.
+          rem=$(jq '[.findings[] | select(.remediation != null)] | length' ai.json)
+          echo "deterministicRemediations=$rem"
+          if [ "$rem" -lt 1 ]; then
+            echo "::error::deterministic advice missing under --advice"; exit 1
+          fi
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -160,4 +181,5 @@ jobs:
             sca.json
             k8s.json
             advice.json
+            ai.json
           if-no-files-found: ignore
