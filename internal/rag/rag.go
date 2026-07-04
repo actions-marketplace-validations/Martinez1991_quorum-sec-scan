@@ -43,14 +43,16 @@ type Chunk struct {
 // corpusFile is the on-disk form: a versioned, digest-pinned document.
 type corpusFile struct {
 	SchemaVersion int     `yaml:"schemaVersion"`
-	Digest        string  `yaml:"digest"` // "sha256:<hex>" over the chunks (see ContentDigest)
+	Digest        string  `yaml:"digest"`               // "sha256:<hex>" over the chunks (see ContentDigest)
+	EmbedModel    string  `yaml:"embedModel,omitempty"` // set once embeddings are baked in
 	Chunks        []Chunk `yaml:"chunks"`
 }
 
 // Corpus is the loaded, immutable knowledge artifact.
 type Corpus struct {
-	Chunks []Chunk
-	Digest string // recomputed content digest ("sha256:<hex>")
+	Chunks     []Chunk
+	Digest     string // recomputed content digest ("sha256:<hex>")
+	EmbedModel string // embedding model that produced the chunk vectors (empty = none)
 }
 
 // Query is what we retrieve for — a finding's identity.
@@ -109,9 +111,46 @@ func Load(dir string) (*Corpus, error) {
 			return nil, fmt.Errorf("rag: corpus %s failed digest pin: declared %s, computed %s", e.Name(), cf.Digest, got)
 		}
 		c.Chunks = append(c.Chunks, cf.Chunks...)
+		if c.EmbedModel == "" {
+			c.EmbedModel = cf.EmbedModel
+		}
 	}
 	c.Digest = ContentDigest(c.Chunks)
 	return c, nil
+}
+
+// ReadCorpusFile loads a single corpus file (digest-verified) — used by the
+// index generator, which must operate on one file, not the merged dir.
+func ReadCorpusFile(path string) (*Corpus, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var cf corpusFile
+	if err := yaml.Unmarshal(b, &cf); err != nil {
+		return nil, err
+	}
+	if got := ContentDigest(cf.Chunks); cf.Digest != "" && !strings.EqualFold(cf.Digest, got) {
+		return nil, fmt.Errorf("rag: corpus %s failed digest pin: declared %s, computed %s", filepath.Base(path), cf.Digest, got)
+	}
+	return &Corpus{Chunks: cf.Chunks, Digest: ContentDigest(cf.Chunks), EmbedModel: cf.EmbedModel}, nil
+}
+
+// WriteCorpusFile serializes a corpus back to disk in the pinned document form.
+// The digest is recomputed over the chunk CONTENT (embeddings excluded), so
+// baking in embeddings preserves the existing pin.
+func WriteCorpusFile(path string, c *Corpus) error {
+	cf := corpusFile{
+		SchemaVersion: SchemaVersion,
+		Digest:        ContentDigest(c.Chunks),
+		EmbedModel:    c.EmbedModel,
+		Chunks:        c.Chunks,
+	}
+	b, err := yaml.Marshal(cf)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
 }
 
 // ContentDigest is a stable hash over the chunks' content (embeddings excluded,

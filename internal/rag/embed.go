@@ -69,6 +69,41 @@ func (e *LocalEmbedder) Embed(ctx context.Context, text string) ([]float32, erro
 	return out.Data[0].Embedding, nil
 }
 
+// Embed fills each chunk's Embedding vector using the embedder and records the
+// embedding model on the corpus. It is the build-time step that turns a lexical
+// corpus into a semantic one; it does NOT change the content digest (embeddings
+// are excluded from ContentDigest), so the pin is preserved. Fails hard on the
+// first embed error — a partially-embedded index would silently degrade.
+func Embed(ctx context.Context, e Embedder, c *Corpus) (int, error) {
+	if e == nil || c == nil {
+		return 0, fmt.Errorf("rag: nil embedder or corpus")
+	}
+	n := 0
+	for i := range c.Chunks {
+		ch := &c.Chunks[i]
+		vec, err := e.Embed(ctx, chunkText(*ch))
+		if err != nil {
+			return n, fmt.Errorf("rag: embedding chunk %q: %w", ch.ID, err)
+		}
+		if len(vec) == 0 {
+			return n, fmt.Errorf("rag: empty embedding for chunk %q", ch.ID)
+		}
+		ch.Embedding = vec
+		n++
+	}
+	c.EmbedModel = e.Model()
+	return n, nil
+}
+
+// chunkText is the text embedded for a chunk (title + body; keywords add signal).
+func chunkText(ch Chunk) string {
+	parts := []string{ch.Title, ch.Text}
+	if len(ch.Keywords) > 0 {
+		parts = append(parts, strings.Join(ch.Keywords, " "))
+	}
+	return strings.Join(parts, "\n")
+}
+
 // Semantic retrieves by cosine similarity between the query embedding and the
 // corpus's precomputed embeddings. It degrades to nil (caller falls back to
 // lexical) if the query cannot be embedded — never failing the scan.

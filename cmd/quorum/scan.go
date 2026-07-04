@@ -248,9 +248,15 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 		if corpus.Len() > 0 {
 			mode := "lexical"
 			if f.adviceProvider == "local" && corpus.HasEmbeddings() {
+				// Embed the query with the SAME model that produced the index, so
+				// query and corpus vectors are comparable.
+				embedModel := f.adviceEmbedModel
+				if corpus.EmbedModel != "" {
+					embedModel = corpus.EmbedModel
+				}
 				retriever = rag.NewSemantic(context.Background(), corpus,
-					rag.NewLocalEmbedder(f.adviceEndpoint, f.adviceEmbedModel))
-				mode = "semantic"
+					rag.NewLocalEmbedder(f.adviceEndpoint, embedModel))
+				mode = "semantic (" + embedModel + ")"
 			} else {
 				retriever = rag.NewLexical(corpus)
 			}

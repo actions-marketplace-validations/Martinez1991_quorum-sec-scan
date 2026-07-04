@@ -303,6 +303,26 @@ trivy        [VULN MISCONFIG SECRET]
 > próprio Rego a partir de `./policy`. Ver [09-backend.md](09-backend.md) e os adapters em
 > [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter).
 
+## 6b. Comando `advise-index` — habilitar o RAG semântico
+
+O corpus OWASP ([21-proposta-ia](21-proposta-ia.md), Fase 2) roda **léxico** por
+padrão (sem vetores). Para ativar o retrieval **semântico**, embeda o corpus uma
+vez contra um endpoint de embeddings local (ex.: Ollama):
+
+```text
+quorum advise-index \
+  --corpus knowledge/owasp/corpus.yaml \
+  --advice-endpoint http://localhost:11434/v1 \
+  --advice-embed-model nomic-embed-text
+```
+
+- Adiciona `embedding:` a cada chunk e grava o `embedModel` no arquivo. O
+  **digest de conteúdo é preservado** (embeddings são excluídos do hash), então o
+  **pin continua válido**.
+- A partir daí, `scan --advice --advice-provider local` escolhe o retriever
+  **semântico** automaticamente (o `scan` embeda a query com o **mesmo modelo**
+  registrado no corpus). Sem embeddings, permanece léxico e determinístico.
+
 ### 6.3 Exit codes
 
 - `0` em sucesso; `2` apenas em erro inesperado de runtime.
