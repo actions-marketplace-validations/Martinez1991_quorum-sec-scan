@@ -9,10 +9,21 @@ import (
 	"github.com/quorum-sec/quorum/internal/orchestrator"
 )
 
+// AdviceMetrics carries advisory-layer telemetry that is not derivable from the
+// findings alone (the verify-the-fix loop counters and the provider used). It is
+// nil when --advice was off, in which case no advice metrics are emitted and the
+// output is unchanged.
+type AdviceMetrics struct {
+	Provider    string // none | local | remote
+	FixProposed int
+	FixVerified int
+}
+
 // WriteMetrics emits the scan result as Prometheus text-format metrics, suitable
 // for a node_exporter textfile collector or a Pushgateway. This is exportable
-// telemetry for a CLI that has no long-running process to scrape.
-func WriteMetrics(w io.Writer, res *orchestrator.Result) error {
+// telemetry for a CLI that has no long-running process to scrape. adv is nil
+// unless --advice ran.
+func WriteMetrics(w io.Writer, res *orchestrator.Result, adv *AdviceMetrics) error {
 	var b strings.Builder
 
 	b.WriteString("# HELP quorum_scan_duration_seconds Total scan wall-clock time in seconds.\n")
@@ -62,6 +73,40 @@ func WriteMetrics(w io.Writer, res *orchestrator.Result) error {
 	b.WriteString("# HELP quorum_multi_detected Consensus findings corroborated by more than one scanner.\n")
 	b.WriteString("# TYPE quorum_multi_detected gauge\n")
 	fmt.Fprintf(&b, "quorum_multi_detected %d\n", multi)
+
+	// Advisory-layer metrics (only when --advice ran, so default output is
+	// unchanged). Counts by attachment kind come from the findings; the
+	// verify-the-fix counters and provider come from the advisor run.
+	if adv != nil {
+		var remediation, references, recommendation int
+		for _, m := range res.Merged {
+			if m.Remediation != nil {
+				remediation++
+			}
+			if len(m.References) > 0 {
+				references++
+			}
+			if m.Advice != nil {
+				recommendation++
+			}
+		}
+		b.WriteString("# HELP quorum_advice_enriched Findings that gained an advisory attachment, by kind.\n")
+		b.WriteString("# TYPE quorum_advice_enriched gauge\n")
+		fmt.Fprintf(&b, "quorum_advice_enriched{kind=%q} %d\n", "remediation", remediation)
+		fmt.Fprintf(&b, "quorum_advice_enriched{kind=%q} %d\n", "references", references)
+		fmt.Fprintf(&b, "quorum_advice_enriched{kind=%q} %d\n", "recommendation", recommendation)
+
+		if adv.Provider != "" && adv.Provider != "none" {
+			b.WriteString("# HELP quorum_advice_provider The AI recommendation provider used (1 = active).\n")
+			b.WriteString("# TYPE quorum_advice_provider gauge\n")
+			fmt.Fprintf(&b, "quorum_advice_provider{provider=%q} 1\n", adv.Provider)
+
+			b.WriteString("# HELP quorum_advice_fix AI suggested fixes by verify-the-fix stage.\n")
+			b.WriteString("# TYPE quorum_advice_fix gauge\n")
+			fmt.Fprintf(&b, "quorum_advice_fix{stage=%q} %d\n", "proposed", adv.FixProposed)
+			fmt.Fprintf(&b, "quorum_advice_fix{stage=%q} %d\n", "verified", adv.FixVerified)
+		}
+	}
 
 	_, err := io.WriteString(w, b.String())
 	return err

@@ -33,10 +33,12 @@ func (a *Advisor) suggestFix(ctx context.Context, m *model.MergedFinding) *model
 	if proposed == "" || proposed == string(orig) {
 		return nil
 	}
+	a.fixProposed++
 	if !a.verifyFix(ctx, m, scanner, relFile, []byte(proposed)) {
 		a.logf("advice: proposed fix for %s did not pass verify-the-fix; dropping", control(m))
 		return nil
 	}
+	a.fixVerified++
 	return &model.Fix{File: relFile, Content: proposed, Verified: true}
 }
 

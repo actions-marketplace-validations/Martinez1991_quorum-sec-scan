@@ -227,7 +227,9 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	// fingerprint / confidence / severity. Without --advice the report is
 	// byte-identical to before.
 	var retriever rag.Retriever
+	var adviceMetrics *report.AdviceMetrics
 	if f.advice {
+		adviceMetrics = &report.AdviceMetrics{Provider: f.adviceProvider}
 		kwDir := resolveKnowledgeDir(f.knowledge, cmd.Flags().Changed("knowledge"))
 		kb, err := enrich.Load(kwDir)
 		if err != nil {
@@ -305,8 +307,13 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 			Provider:    f.adviceProvider,
 			Grounding:   grounding,
 		})
-		n := adv.Enrich(context.Background(), res.Merged)
-		logf("advice(ai): %d findings gained an AI recommendation", n)
+		st := adv.Enrich(context.Background(), res.Merged)
+		if adviceMetrics != nil {
+			adviceMetrics.FixProposed = st.FixProposed
+			adviceMetrics.FixVerified = st.FixVerified
+		}
+		logf("advice(ai): %d findings gained an AI recommendation (fixes: %d verified / %d proposed)",
+			st.Advised, st.FixVerified, st.FixProposed)
 	}
 
 	if err := emit(cmd, res, format, f.output); err != nil {
@@ -315,7 +322,7 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	printSummary(res, f.quiet)
 
 	if f.metrics != "" {
-		if err := writeMetricsFile(f.metrics, res); err != nil {
+		if err := writeMetricsFile(f.metrics, res, adviceMetrics); err != nil {
 			return fmt.Errorf("writing metrics: %w", err)
 		}
 		logf("metrics written to %s", f.metrics)
@@ -351,13 +358,13 @@ func emit(cmd *cobra.Command, res *orchestrator.Result, format report.Format, ou
 
 // writeMetricsFile writes Prometheus text-format metrics to path. Metrics are
 // non-sensitive counts, meant to be scraped (0644).
-func writeMetricsFile(path string, res *orchestrator.Result) error {
+func writeMetricsFile(path string, res *orchestrator.Result, adv *report.AdviceMetrics) error {
 	path = filepath.Clean(path)
 	if dir := filepath.Dir(path); dir != "" {
 		_ = os.MkdirAll(dir, 0o755)
 	}
 	var buf bytes.Buffer
-	if err := report.WriteMetrics(&buf, res); err != nil {
+	if err := report.WriteMetrics(&buf, res, adv); err != nil {
 		return err
 	}
 	return os.WriteFile(path, buf.Bytes(), 0o644)

@@ -53,6 +53,17 @@ type Advisor struct {
 	maxFindings int // safety cap on how many findings to send to the model (0 = no cap)
 	grounding   func(*model.MergedFinding) string
 	provider    string // "local" | "remote" — labels advice + salts the cache key
+
+	// verify-the-fix counters for the current Enrich run (observability).
+	fixProposed int
+	fixVerified int
+}
+
+// Stats summarizes an Enrich run for telemetry.
+type Stats struct {
+	Advised     int // findings that gained an AI recommendation
+	FixProposed int // fixes the model proposed (before verification)
+	FixVerified int // proposed fixes that passed the verify-the-fix re-scan
 }
 
 // Options configures a new Advisor.
@@ -97,13 +108,14 @@ func New(o Options) *Advisor {
 	}
 }
 
-// Enrich attaches AI advice to each merged finding in place and returns how many
-// gained advice. It NEVER returns an error that should fail a scan: on the first
+// Enrich attaches AI advice to each merged finding in place and returns run
+// stats. It NEVER returns an error that should fail a scan: on the first
 // connectivity failure it logs once and stops (degrade to no advice).
-func (a *Advisor) Enrich(ctx context.Context, merged []model.MergedFinding) int {
+func (a *Advisor) Enrich(ctx context.Context, merged []model.MergedFinding) Stats {
 	if a == nil || a.client == nil {
-		return 0
+		return Stats{}
 	}
+	a.fixProposed, a.fixVerified = 0, 0
 	n := 0
 	for i := range merged {
 		if a.maxFindings > 0 && n >= a.maxFindings {
@@ -121,7 +133,7 @@ func (a *Advisor) Enrich(ctx context.Context, merged []model.MergedFinding) int 
 			n++
 		}
 	}
-	return n
+	return Stats{Advised: n, FixProposed: a.fixProposed, FixVerified: a.fixVerified}
 }
 
 // adviseOne returns the advice for one finding. The second return is a FATAL
