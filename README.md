@@ -152,6 +152,16 @@ page (built by GoReleaser; bundles the default crosswalk). Each release ships a
 provenance attestation — verify any archive with
 `gh attestation verify quorum_<ver>_<os>_<arch>.tar.gz --repo Martinez1991/quorum-sec-scan`.
 
+### Advisory knowledge pack
+
+The remediation templates and the digest-pinned OWASP corpus (`knowledge/`,
+`crosswalk/`) also get a **SLSA build-provenance attestation** each release, so
+you can verify a pack file independently of the image:
+
+```bash
+gh attestation verify knowledge/owasp/corpus.yaml --repo Martinez1991/quorum-sec-scan
+```
+
 ### From source
 
 ```bash
