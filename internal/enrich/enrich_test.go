@@ -41,6 +41,20 @@ func TestEnrichRealPackControl(t *testing.T) {
 }
 
 // A finding with no matching control/category/rule/type gets nothing (no guess).
+// Azure/GCP controls (added in the expanded pack) resolve to a template.
+func TestEnrichAzureGCP(t *testing.T) {
+	kb, err := Load("../../knowledge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, control := range []string{"AVD-AZU-0059", "AVD-AZU-0016", "AVD-GCP-0002", "AVD-GCP-0071", "AVD-GCP-0015"} {
+		m := merged(model.TypeMisconfig, control, "", "")
+		if !kb.enrichOne(&m) || m.Remediation == nil || m.Remediation.Source != "template" {
+			t.Errorf("no template remediation for %s: %+v", control, m.Remediation)
+		}
+	}
+}
+
 func TestEnrichNoMatch(t *testing.T) {
 	kb, err := Load("../../knowledge")
 	if err != nil {
