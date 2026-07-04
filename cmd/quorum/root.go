@@ -31,6 +31,7 @@ func newRootCmd() *cobra.Command {
 	}
 	root.AddCommand(newScanCmd())
 	root.AddCommand(newListScannersCmd())
+	root.AddCommand(newAdviseIndexCmd())
 	return root
 }
 

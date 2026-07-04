@@ -153,7 +153,91 @@ func TestGroundingTextRendersRefs(t *testing.T) {
 	}
 }
 
+// bagEmbedder is a deterministic bag-of-words embedder: it hashes tokens into a
+// fixed-width vector. No model, no network — enough to prove semantic retrieval
+// ranks by shared vocabulary.
+type bagEmbedder struct{}
+
+func (bagEmbedder) Model() string { return "bag-of-words" }
+func (bagEmbedder) Embed(_ context.Context, text string) ([]float32, error) {
+	vec := make([]float32, 256)
+	for _, tok := range tokenize(text) {
+		h := 0
+		for _, b := range []byte(tok) {
+			h = h*31 + int(b)
+		}
+		vec[((h%256)+256)%256] += 1
+	}
+	return vec, nil
+}
+
+func TestEmbedRoundTripPreservesDigest(t *testing.T) {
+	c, err := Load(corpusDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origDigest := c.Digest
+
+	n, err := Embed(context.Background(), bagEmbedder{}, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != c.Len() || !c.HasEmbeddings() {
+		t.Fatalf("embedded %d/%d, hasEmbeddings=%v", n, c.Len(), c.HasEmbeddings())
+	}
+	// Embeddings are excluded from the digest → pin preserved.
+	if c.Digest != origDigest {
+		t.Errorf("digest changed after embedding: %s → %s", origDigest, c.Digest)
+	}
+
+	// Round-trip through disk.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "corpus.yaml")
+	if err := WriteCorpusFile(path, c); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ReadCorpusFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !back.HasEmbeddings() || back.EmbedModel != "bag-of-words" || back.Digest != origDigest {
+		t.Fatalf("round-trip lost data: embeds=%v model=%q digest=%s", back.HasEmbeddings(), back.EmbedModel, back.Digest)
+	}
+}
+
+func TestSemanticOnGeneratedIndex(t *testing.T) {
+	c, _ := Load(corpusDir)
+	if _, err := Embed(context.Background(), bagEmbedder{}, c); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSemantic(context.Background(), c, bagEmbedder{})
+	hits := s.Retrieve(queryOf(ptr(find("AVD-AWS-0088", "encryption", "S3 bucket without encryption at rest"))), 3)
+	if len(hits) == 0 {
+		t.Fatal("semantic retrieval returned no hits on the generated index")
+	}
+	if !containsID(hits, "owasp-a02-crypto") {
+		t.Errorf("encryption query did not surface the crypto chunk semantically: %+v", ids(hits))
+	}
+}
+
 func ptr(m model.MergedFinding) *model.MergedFinding { return &m }
+
+func containsID(hits []Hit, id string) bool {
+	for _, h := range hits {
+		if h.Chunk.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func ids(hits []Hit) []string {
+	out := make([]string, len(hits))
+	for i, h := range hits {
+		out[i] = h.Chunk.ID
+	}
+	return out
+}
 
 func containsURL(hits []Hit, substr string) bool {
 	for _, h := range hits {
