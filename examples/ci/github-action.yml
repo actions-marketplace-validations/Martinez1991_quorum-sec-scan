@@ -1,6 +1,9 @@
 # Example: run quorum via the published GitHub Action (no container: block, no
 # scanners to install — the action runs the signed quorum:full image for you).
 # Available from tag v0.2.1+ (the tag that first ships action.yml).
+#
+# One action, three target kinds — set `type: image | repo | k8s` (or omit it and
+# let Quorum infer: an existing path ⇒ repo, otherwise ⇒ image).
 name: security-scan
 
 on:
@@ -13,12 +16,12 @@ permissions:
   security-events: write # required to upload SARIF to code scanning
 
 jobs:
-  quorum:
+  # 1) repo — IaC + SCA over the checked-out source tree.
+  repo:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Quorum consensus scan (IaC + SCA)
+      - name: Quorum scan (repo — IaC + SCA)
         id: scan
         uses: Martinez1991/quorum-sec-scan@v0 # pin by @<sha> in production
         with:
@@ -27,9 +30,35 @@ jobs:
           format: sarif
           output: quorum.sarif
           fail-on: high # exit 1 if any finding is HIGH+ → the check fails
-
       - name: Upload SARIF
         if: always() # upload even when the gate tripped
         uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: ${{ steps.scan.outputs.output-file }}
+
+  # 2) image — a container image (SCA + image hardening). The action auto-mounts
+  #    the Docker socket for image scans, so a tag built in a previous step works.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t my-app:${{ github.sha }} .
+      - name: Quorum scan (image)
+        uses: Martinez1991/quorum-sec-scan@v0
+        with:
+          target: my-app:${{ github.sha }}
+          type: image
+          fail-on: critical
+
+  # 3) k8s — Kubernetes manifests (posture: Kubescape + Polaris + kube-score).
+  k8s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Quorum scan (k8s manifests)
+        uses: Martinez1991/quorum-sec-scan@v0
+        with:
+          target: ./deploy/k8s
+          type: k8s
+          fail-on: high

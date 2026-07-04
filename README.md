@@ -381,6 +381,35 @@ install:
     fail-on: high
 ```
 
+### Scan targets — `type: image | repo | k8s`
+
+The same action scans three target kinds; set `type` (or omit it to let Quorum
+infer: an existing path ⇒ `repo`, otherwise ⇒ `image`).
+
+```yaml
+# repo — IaC + SCA over the checked-out source tree (Terraform, Dockerfile, deps…)
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: .
+    type: repo
+    fail-on: high
+
+# image — a container image (SCA + image hardening). The Docker socket is
+# auto-mounted for image scans, so a locally-built tag works.
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: "my-app:${{ github.sha }}"
+    type: image
+    fail-on: critical
+
+# k8s — Kubernetes manifests (posture: Kubescape + Polaris + kube-score)
+- uses: Martinez1991/quorum-sec-scan@v0
+  with:
+    target: ./deploy/k8s
+    type: k8s
+    fail-on: high
+```
+
 See [action.yml](action.yml) for all inputs (`scanners`, `min-severity`,
 `baseline`, `offline`, …) and outputs (`output-file`, `exit-code`).
 
