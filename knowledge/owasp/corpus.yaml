@@ -1,0 +1,131 @@
+# knowledge/owasp/corpus.yaml — Phase 2 RAG corpus (versioned, digest-pinned).
+#
+# Retrievable OWASP passages used to GROUND advice. Text is short, original
+# summarization pointing at the canonical OWASP page (title+url); no OWASP text
+# is redistributed verbatim beyond brief descriptive lines. Licensing/attribution:
+# see THIRD_PARTY_NOTICES.md (OWASP content is CC BY-SA 4.0).
+#
+# `digest` pins this file: the loader recomputes a content hash over the chunks
+# and refuses to load on mismatch (tamper/truncation guard). Regenerate it with:
+#   go run ./internal/rag/cmd/digest knowledge/owasp   (or the test helper)
+# Embeddings are intentionally absent here; retrieval defaults to the deterministic
+# lexical retriever. A build-time step may add per-chunk `embedding:` vectors to
+# enable the semantic retriever without changing this pinned content digest domain.
+schemaVersion: 1
+digest: "sha256:1a82ae84f84c3390e6f3701bb5e9364471a0aa431c3f880ccf389d087353a011"
+chunks:
+  - id: owasp-a01-access-control
+    title: "OWASP Top 10 A01:2021 — Broken Access Control"
+    url: "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+    section: "Top 10"
+    keywords: [access, control, authorization, public, exposure, permissions, iam, bucket, ingress, network]
+    text: >-
+      Access control enforces that users act only within intended permissions. Failures
+      include exposing resources publicly, missing deny-by-default, and overly broad
+      network or IAM rules. Enforce least privilege and deny by default.
+
+  - id: owasp-a02-crypto
+    title: "OWASP Top 10 A02:2021 — Cryptographic Failures"
+    url: "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/"
+    section: "Top 10"
+    keywords: [encryption, cryptography, tls, https, rest, kms, cmk, key, plaintext, confidentiality]
+    text: >-
+      Protect data in transit and at rest with strong, current cryptography. Encrypt
+      storage (disks, buckets, databases) with managed keys, force TLS, and avoid weak
+      or absent encryption of sensitive data.
+
+  - id: owasp-a05-misconfig
+    title: "OWASP Top 10 A05:2021 — Security Misconfiguration"
+    url: "https://owasp.org/Top10/A05_2021-Security_Misconfiguration/"
+    section: "Top 10"
+    keywords: [misconfiguration, hardening, defaults, permissions, exposure, configuration, iac]
+    text: >-
+      Security misconfiguration covers insecure defaults, unnecessary features, and
+      permissive settings across the stack. Harden configuration, remove defaults, and
+      apply a repeatable, reviewed baseline via infrastructure as code.
+
+  - id: owasp-a06-components
+    title: "OWASP Top 10 A06:2021 — Vulnerable and Outdated Components"
+    url: "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
+    section: "Top 10"
+    keywords: [vulnerable, outdated, components, dependencies, cve, patch, version, sca, library]
+    text: >-
+      Track and update components and dependencies. Remove unused packages, monitor for
+      known CVEs, and patch or upgrade promptly. Prefer maintained versions and verify
+      sources.
+
+  - id: owasp-a08-integrity
+    title: "OWASP Top 10 A08:2021 — Software and Data Integrity Failures"
+    url: "https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/"
+    section: "Top 10"
+    keywords: [integrity, validation, tampering, versioning, backup, signing, supply, chain]
+    text: >-
+      Protect the integrity of code and data: verify sources and signatures, enable log
+      and file integrity validation, and guard against tampering or accidental loss with
+      versioning and backups.
+
+  - id: owasp-a09-logging
+    title: "OWASP Top 10 A09:2021 — Security Logging and Monitoring Failures"
+    url: "https://owasp.org/Top10/A09_2021-Security_Logging_and_Monitoring_Failures/"
+    section: "Top 10"
+    keywords: [logging, monitoring, audit, trail, flow, logs, detection, cloudtrail, visibility]
+    text: >-
+      Log security-relevant events, retain and protect audit trails, and monitor for
+      anomalies. Enable access logging, trails, and network flow logs so incidents can be
+      detected and investigated.
+
+  - id: owasp-cs-authorization
+    title: "OWASP Authorization Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [authorization, least, privilege, iam, policy, wildcard, role, permissions, admin]
+    text: >-
+      Enforce least privilege and deny by default. Avoid wildcard actions/resources,
+      prefer scoped managed policies attached to roles rather than users, and review
+      grants regularly.
+
+  - id: owasp-cs-tls
+    title: "OWASP Transport Layer Security Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [tls, https, transport, transit, certificate, encryption, secure]
+    text: >-
+      Require TLS for data in transit, disable weak protocols and ciphers, and enforce
+      HTTPS. Terminate securely and keep certificates valid and current.
+
+  - id: owasp-cs-logging
+    title: "OWASP Logging Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [logging, audit, events, retention, monitoring, trail]
+    text: >-
+      Log authentication, authorization, and security events with enough context, protect
+      log integrity and retention, and forward to centralized monitoring.
+
+  - id: owasp-cs-secrets
+    title: "OWASP Secrets Management Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [secrets, credentials, keys, vault, environment, env, tokens, password]
+    text: >-
+      Keep secrets out of source, images, and environment variables. Use a secrets manager
+      or mounted files, rotate regularly, and scope access tightly.
+
+  - id: owasp-cs-kubernetes
+    title: "OWASP Kubernetes Security Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Kubernetes_Security_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [kubernetes, k8s, pod, container, privileged, securitycontext, capabilities, root, readonly, hostnetwork]
+    text: >-
+      Harden workloads: drop privileged and host namespaces, run as non-root, set a
+      read-only root filesystem, drop Linux capabilities, and apply resource limits and
+      admission policies.
+
+  - id: owasp-cs-docker
+    title: "OWASP Docker Security Cheat Sheet"
+    url: "https://cheatsheetseries.owasp.org/cheatsheets/Docker_Security_Cheat_Sheet.html"
+    section: "Cheat Sheet"
+    keywords: [docker, image, dockerfile, container, user, healthcheck, base, latest, hardening]
+    text: >-
+      Build minimal, pinned images, run as a non-root USER, add a HEALTHCHECK, avoid
+      embedding secrets, and prefer COPY over ADD. Pin base images by version or digest.

@@ -22,34 +22,36 @@ import (
 	"github.com/quorum-sec/quorum/internal/filter"
 	"github.com/quorum-sec/quorum/internal/model"
 	"github.com/quorum-sec/quorum/internal/orchestrator"
+	"github.com/quorum-sec/quorum/internal/rag"
 	"github.com/quorum-sec/quorum/internal/report"
 	"github.com/quorum-sec/quorum/internal/severity"
 	"github.com/spf13/cobra"
 )
 
 type scanFlags struct {
-	targetType     string
-	scanners       string
-	format         string
-	output         string
-	failOn         string
-	minSev         string
-	baseline       string
-	crosswalk      string
-	knowledge      string
-	cachePath      string
-	metrics        string
-	logFormat      string
-	timeout        time.Duration
-	offline        bool
-	advice         bool
-	adviceProvider string
-	adviceEndpoint string
-	adviceModel    string
-	adviceCache    string
-	adviceMax      int
-	fix            string
-	quiet          bool
+	targetType       string
+	scanners         string
+	format           string
+	output           string
+	failOn           string
+	minSev           string
+	baseline         string
+	crosswalk        string
+	knowledge        string
+	cachePath        string
+	metrics          string
+	logFormat        string
+	timeout          time.Duration
+	offline          bool
+	advice           bool
+	adviceProvider   string
+	adviceEndpoint   string
+	adviceModel      string
+	adviceEmbedModel string
+	adviceCache      string
+	adviceMax        int
+	fix              string
+	quiet            bool
 }
 
 func newScanCmd() *cobra.Command {
@@ -86,6 +88,7 @@ func newScanCmd() *cobra.Command {
 	fl.StringVar(&f.adviceProvider, "advice-provider", "none", "AI recommendation provider: none|local (local = on-host OpenAI-compatible endpoint, e.g. Ollama)")
 	fl.StringVar(&f.adviceEndpoint, "advice-endpoint", "http://localhost:11434/v1", "OpenAI-compatible base URL for --advice-provider=local")
 	fl.StringVar(&f.adviceModel, "advice-model", "qwen2.5-coder:7b", "model id for --advice-provider=local")
+	fl.StringVar(&f.adviceEmbedModel, "advice-embed-model", "nomic-embed-text", "embedding model for semantic OWASP retrieval (only when the corpus ships embeddings)")
 	fl.StringVar(&f.adviceCache, "advice-cache", defaultAdviceCachePath(), "cache file for AI advice (keyed by fingerprint+model)")
 	fl.IntVar(&f.adviceMax, "advice-max", 50, "max findings to send to the AI provider per run (0 = no cap)")
 	fl.StringVar(&f.fix, "fix", "off", "AI suggested fix mode: off|suggest (suggest emits a verified patch; never auto-applies)")
@@ -203,6 +206,7 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 	// consensus and gating inputs are fixed, and never mutates correlationKey /
 	// fingerprint / confidence / severity. Without --advice the report is
 	// byte-identical to before.
+	var retriever rag.Retriever
 	if f.advice {
 		kwDir := resolveKnowledgeDir(f.knowledge, cmd.Flags().Changed("knowledge"))
 		kb, err := enrich.Load(kwDir)
@@ -211,6 +215,29 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 		}
 		n := kb.Enrich(res.Merged)
 		logf("advice: knowledge=%d entries (%s) → %d findings enriched", kb.Len(), kwDir, n)
+
+		// Phase 2 (RAG-as-artifact): retrieve OWASP passages from a digest-pinned
+		// corpus and attach them as references. Deterministic and model-free
+		// (lexical) by default; semantic (embeddings) only when the corpus ships
+		// vectors AND a local endpoint is configured. A tampered corpus fails the
+		// digest pin and is refused.
+		corpus, err := rag.Load(filepath.Join(kwDir, "owasp"))
+		if err != nil {
+			return fmt.Errorf("loading OWASP corpus: %w", err)
+		}
+		if corpus.Len() > 0 {
+			mode := "lexical"
+			if f.adviceProvider == "local" && corpus.HasEmbeddings() {
+				retriever = rag.NewSemantic(context.Background(), corpus,
+					rag.NewLocalEmbedder(f.adviceEndpoint, f.adviceEmbedModel))
+				mode = "semantic"
+			} else {
+				retriever = rag.NewLexical(corpus)
+			}
+			rn := rag.AttachReferences(res.Merged, retriever, 3)
+			logf("advice(rag): corpus=%d chunks (%s, %s) → %d findings gained OWASP references",
+				corpus.Len(), mode, corpus.Digest, rn)
+		}
 	}
 
 	// Phase 1 (opt-in): AI recommendations + optional verified fixes from a LOCAL
@@ -226,6 +253,10 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 			rescanner = &adapterRescanner{targetType: tt, perScanner: f.timeout}
 			baseDir = target
 		}
+		var grounding func(*model.MergedFinding) string
+		if retriever != nil {
+			grounding = func(m *model.MergedFinding) string { return rag.GroundingText(retriever, m, 3) }
+		}
 		adv := advisor.New(advisor.Options{
 			Client:      advisor.NewLocalClient(f.adviceEndpoint, f.adviceModel),
 			Cache:       cache.Open(f.adviceCache),
@@ -234,6 +265,7 @@ func runScan(cmd *cobra.Command, target string, f *scanFlags) error {
 			BaseDir:     baseDir,
 			Logf:        logf,
 			MaxFindings: f.adviceMax,
+			Grounding:   grounding,
 		})
 		logf("advice(ai): provider=local model=%s endpoint=%s fix=%s", f.adviceModel, f.adviceEndpoint, f.fix)
 		n := adv.Enrich(context.Background(), res.Merged)
