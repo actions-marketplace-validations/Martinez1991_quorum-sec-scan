@@ -68,8 +68,8 @@ func TestRecommendAttachesLabeledAdvice(t *testing.T) {
 	fc := &fakeClient{fallback: "Enable SSE on the bucket."}
 	a := New(Options{Client: fc})
 	m := []model.MergedFinding{misconfig("AVD-AWS-0088", "main.tf")}
-	if n := a.Enrich(context.Background(), m); n != 1 {
-		t.Fatalf("want 1 enriched, got %d", n)
+	if st := a.Enrich(context.Background(), m); st.Advised != 1 {
+		t.Fatalf("want 1 enriched, got %d", st.Advised)
 	}
 	adv := m[0].Advice
 	if adv == nil || adv.Recommendation == "" {
@@ -87,8 +87,8 @@ func TestGracefulDegradationOnClientError(t *testing.T) {
 	fc := &fakeClient{err: context.DeadlineExceeded}
 	a := New(Options{Client: fc})
 	m := []model.MergedFinding{misconfig("AVD-AWS-0088", "main.tf"), misconfig("AVD-AWS-0092", "main.tf")}
-	if n := a.Enrich(context.Background(), m); n != 0 {
-		t.Fatalf("want 0 enriched on error, got %d", n)
+	if st := a.Enrich(context.Background(), m); st.Advised != 0 {
+		t.Fatalf("want 0 enriched on error, got %d", st.Advised)
 	}
 	if m[0].Advice != nil || m[1].Advice != nil {
 		t.Error("no advice should be attached when the model errors")
@@ -134,10 +134,13 @@ func TestVerifyFixAcceptedWhenFindingGone(t *testing.T) {
 		Rescanner: fakeRescan{findings: nil}, // patched file → no findings → fix verified
 	})
 	m := []model.MergedFinding{misconfig("AVD-AWS-0088", "main.tf")}
-	a.Enrich(context.Background(), m)
+	st := a.Enrich(context.Background(), m)
 	fix := m[0].Advice.Fix
 	if fix == nil || !fix.Verified || fix.Content != "good hcl" {
 		t.Fatalf("expected a verified fix, got %+v", fix)
+	}
+	if st.FixProposed != 1 || st.FixVerified != 1 {
+		t.Errorf("stats = %+v, want 1 proposed / 1 verified", st)
 	}
 }
 

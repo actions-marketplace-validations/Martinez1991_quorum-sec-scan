@@ -663,6 +663,13 @@ Séries emitidas (todas `gauge`):
 | `quorum_findings_after_consensus` | — | findings restantes após o merge de consenso. |
 | `quorum_findings_total` | `severity` | findings de consenso por severidade (CRITICAL/HIGH/MEDIUM/LOW/INFO). |
 | `quorum_multi_detected` | — | findings corroborados por mais de um scanner. |
+| `quorum_advice_enriched` | `kind` | **(só com `--advice`)** findings enriquecidos por tipo: `remediation`, `references`, `recommendation`. |
+| `quorum_advice_provider` | `provider` | **(só com IA)** provedor de recomendação ativo (`local`/`remote`), valor `1`. |
+| `quorum_advice_fix` | `stage` | **(só com IA)** fixes por estágio do verify-the-fix: `proposed` vs `verified` (a razão é a taxa de sucesso). |
+
+> As séries `quorum_advice_*` só aparecem quando `--advice` está ligado; sem ela,
+> a saída de métricas é **inalterada**. `provider`/`fix` só surgem com um provedor
+> de IA (`local`/`remote`); com Fase 0/2 pura só há `quorum_advice_enriched`.
 
 Exemplo (recortado):
 

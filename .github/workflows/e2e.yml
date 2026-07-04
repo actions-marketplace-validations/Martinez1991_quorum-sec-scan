@@ -137,7 +137,7 @@ jobs:
           # digest-pinned OWASP corpus). Both deterministic, no AI/model.
           quorum scan examples/terraform --type repo \
             --scanners trivy,checkov,terrascan --format json --output advice.json --offline --advice \
-            2> advice.err
+            --metrics advice.prom 2> advice.err
           echo "--- findings with a remediation template ---"
           jq -r '.findings[] | select(.remediation != null)
                  | "\(.remediation.source)\t\(.members[0].canonicalControl // .type)\t\(.remediation.title)"' advice.json | head -20
@@ -162,6 +162,11 @@ jobs:
           # A cheat-sheet URL is corpus-only signal (retrieved, not just the Top-10 map).
           if ! jq -e 'any(.findings[].references[]?; .url | test("cheatsheetseries.owasp.org"))' advice.json >/dev/null; then
             echo "::error::no OWASP Cheat Sheet reference retrieved from the corpus"; exit 1
+          fi
+          # Observability: advice metrics must appear under --advice (and not otherwise).
+          echo "--- advice metrics ---"; grep 'quorum_advice_' advice.prom || true
+          if ! grep -qE 'quorum_advice_enriched\{kind="remediation"\} [1-9]' advice.prom; then
+            echo "::error::advice metrics missing under --advice"; exit 1
           fi
 
       - name: AI advice graceful degradation (local endpoint unreachable)
@@ -223,5 +228,6 @@ jobs:
             sca.json
             k8s.json
             advice.json
+            advice.prom
             ai.json
           if-no-files-found: ignore
