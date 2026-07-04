@@ -114,6 +114,47 @@ inputs:
     description: Extra CLI args appended to kubescape (QUORUM_KUBESCAPE_ARGS).
     required: false
     default: ""
+  # ── Advisory layer (opt-in; presentation-only, never affects gating) ──
+  advice:
+    description: >-
+      Attach the advisory layer: deterministic remediation templates + OWASP
+      references (Phase 0) and RAG retrieval from the bundled digest-pinned OWASP
+      corpus (Phase 2, lexical — no model). Set "true" to enable.
+    required: false
+    default: "false"
+  advice-provider:
+    description: >-
+      AI recommendation provider (Phase 1): none | local. "local" queries an
+      on-host OpenAI-compatible endpoint (e.g. Ollama) for a labeled, advisory
+      recommendation per finding. Requires `advice: true` and a reachable model.
+    required: false
+    default: none
+  advice-endpoint:
+    description: >-
+      OpenAI-compatible base URL for advice-provider=local. Defaults to
+      host.docker.internal so the scanner container can reach a model running on
+      the runner host (the action adds the host-gateway mapping automatically).
+    required: false
+    default: "http://host.docker.internal:11434/v1"
+  advice-model:
+    description: "Model id for advice-provider=local (e.g. qwen2.5-coder:7b)."
+    required: false
+    default: ""
+  advice-embed-model:
+    description: Embedding model for SEMANTIC OWASP retrieval (only when the corpus ships vectors).
+    required: false
+    default: ""
+  advice-max:
+    description: "Max findings sent to the AI provider per run (0 = no cap)."
+    required: false
+    default: ""
+  fix:
+    description: >-
+      AI suggested-fix mode (Phase 1): off | suggest. "suggest" emits a patch that
+      passed a verify-the-fix re-scan; it is NEVER auto-applied. Requires
+      advice-provider=local. Scope: IaC/K8s targets.
+    required: false
+    default: ""
 
 outputs:
   output-file:
@@ -172,6 +213,13 @@ runs:
         KICS_ARGS: ${{ inputs.kics-args }}
         DOCKLE_ARGS: ${{ inputs.dockle-args }}
         KUBESCAPE_ARGS: ${{ inputs.kubescape-args }}
+        ADVICE: ${{ inputs.advice }}
+        ADVICE_PROVIDER: ${{ inputs.advice-provider }}
+        ADVICE_ENDPOINT: ${{ inputs.advice-endpoint }}
+        ADVICE_MODEL: ${{ inputs.advice-model }}
+        ADVICE_EMBED_MODEL: ${{ inputs.advice-embed-model }}
+        ADVICE_MAX: ${{ inputs.advice-max }}
+        FIX: ${{ inputs.fix }}
       run: |
         set -euo pipefail
         args=(scan "$TARGET")
@@ -186,6 +234,25 @@ runs:
         [ -n "$TIMEOUT" ]       && args+=(--timeout "$TIMEOUT")
         [ "$OFFLINE" = "true" ] && args+=(--offline)
         [ "$QUIET" = "true" ]   && args+=(--quiet)
+
+        # Advisory layer (opt-in). Phase 0/2 are deterministic (no model); Phase 1
+        # (--advice-provider=local) needs a reachable on-host model — see hostargs.
+        hostargs=()
+        if [ "$ADVICE" = "true" ]; then
+          args+=(--advice)
+          if [ -n "$ADVICE_PROVIDER" ] && [ "$ADVICE_PROVIDER" != "none" ]; then
+            args+=(--advice-provider "$ADVICE_PROVIDER")
+            [ -n "$ADVICE_ENDPOINT" ]     && args+=(--advice-endpoint "$ADVICE_ENDPOINT")
+            [ -n "$ADVICE_MODEL" ]        && args+=(--advice-model "$ADVICE_MODEL")
+            [ -n "$ADVICE_EMBED_MODEL" ]  && args+=(--advice-embed-model "$ADVICE_EMBED_MODEL")
+            [ -n "$ADVICE_MAX" ]          && args+=(--advice-max "$ADVICE_MAX")
+            [ -n "$FIX" ]                 && args+=(--fix "$FIX")
+            # Let the container reach a model on the runner host (localhost inside
+            # the container is the container itself). Endpoints using
+            # host.docker.internal then resolve to the host gateway.
+            hostargs+=(--add-host=host.docker.internal:host-gateway)
+          fi
+        fi
 
         # Mounts: workspace, plus the Docker socket. An image scan of a locally
         # built image is invisible from inside the container without the host
@@ -212,9 +279,9 @@ runs:
         [ -n "$DOCKLE_ARGS" ]    && envs+=(-e "QUORUM_DOCKLE_ARGS=${DOCKLE_ARGS}")
         [ -n "$KUBESCAPE_ARGS" ] && envs+=(-e "QUORUM_KUBESCAPE_ARGS=${KUBESCAPE_ARGS}")
 
-        echo "+ docker run --rm ${mounts[*]} -w /work ${IMAGE} ${args[*]}"
+        echo "+ docker run --rm ${mounts[*]} ${hostargs[*]} -w /work ${IMAGE} ${args[*]}"
         set +e
-        docker run --rm "${mounts[@]}" ${envs[@]+"${envs[@]}"} -w /work "${IMAGE}" "${args[@]}"
+        docker run --rm "${mounts[@]}" ${hostargs[@]+"${hostargs[@]}"} ${envs[@]+"${envs[@]}"} -w /work "${IMAGE}" "${args[@]}"
         code=$?
         set -e
 
