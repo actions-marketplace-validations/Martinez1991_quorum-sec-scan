@@ -1,240 +1,259 @@
-# Matriz de Riscos
+# Risk Matrix
 
-Este documento consolida os **riscos** do projeto **Quorum** (`quorum-sec-scan`, v0.7.4) — uma ferramenta **CLI/Docker** de *consensus security scanning* — organizados por categoria (Técnicos, Negócio, Segurança, Operação, Infraestrutura, Financeiro, Legal). Para cada risco há **ID, descrição, probabilidade, impacto, severidade (calculada por matriz), mitigação, *owner* e *status***. O foco está em riscos **reais e verificáveis no código**: dependência de versões/saídas dos **12** scanners externos, *supply chain*, indisponibilidade da OSV.dev, cobertura **parcial** do *crosswalk* de consenso, falsos negativos por *mount*/config errados, envelhecimento do banco do Grype, exaustão de recursos (DoS) e *bus factor* de manutenção OSS.
+This document consolidates the **risks** of the **Quorum** project (`quorum-sec-scan`, v0.8.3) — a **CLI/Docker** *consensus security scanning* tool — organized by category (Technical, Business, Security, Operations, Infrastructure, Financial, Legal, plus the opt-in Advisory/AI layer). For each risk there is an **ID, description, probability, impact, severity (computed by matrix), mitigation, owner and status**. The focus is on risks that are **real and verifiable in the code**: dependency on the versions/outputs of the **12** external scanners, *supply chain*, OSV.dev unavailability, **partial** coverage of the consensus *crosswalk*, false negatives from wrong *mount*/config, aging of the Grype database, resource exhaustion (DoS), maintenance *bus factor* of OSS, and — only when the opt-in advisory layer is enabled — AI-specific risks.
 
-> Referências de código verificadas para este documento: [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) (§6 correlação, §7 alias, §8 crosswalk, §9 consenso, §12 supply chain, §14 riscos), [`internal/orchestrator/orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go), [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter) (12 adapters), [`internal/alias/osv.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/alias/osv.go), [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`crosswalk/aws.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/aws.yaml)/[`azure.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/azure.yaml)/[`gcp.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/gcp.yaml)/[`k8s.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/k8s.yaml), [`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml), [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full), [`.goreleaser.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.goreleaser.yaml), [`.github/workflows/release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml), [`.github/workflows/tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml). Cross-link interno: [01 — Visão Geral](01-visao-geral.md).
+> Code references verified for this document: [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) (§6 correlation, §7 alias, §8 crosswalk, §9 consensus, §12 supply chain, §14 risks), [`internal/orchestrator/orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go), [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter) (12 adapters), [`internal/alias/osv.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/alias/osv.go), [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`internal/advisor/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/advisor)/[`internal/enrich/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/enrich)/[`internal/rag/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/rag) (advisory layer), [`crosswalk/aws.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/aws.yaml)/[`azure.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/azure.yaml)/[`gcp.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/gcp.yaml)/[`k8s.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/k8s.yaml), [`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml), [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full), [`.goreleaser.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.goreleaser.yaml), [`.github/workflows/release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml), [`.github/workflows/tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml). Internal cross-link: [01 — Overview](01-visao-geral.md).
 
-> **Escopo (N/A explícito).** O Quorum é **CLI/Docker only**: não há frontend web, banco de dados relacional, API REST HTTP, autenticação/contas de usuário nem IA/LLM. Por isso, classes inteiras de risco típicas de aplicações *server-side* — injeção em endpoints HTTP, vazamento de PII em banco, comprometimento de sessão/autenticação, DDoS de serviço, custo de cloud de runtime — são tratadas como **N/A** com justificativa técnica (ver [§9 Riscos N/A](#9-riscos-na-por-arquitetura)). Os riscos catalogados refletem a arquitetura *as-is*: um orquestrador *stateless* que faz *shell-out* para scanners OSS e roda em *pipelines* de CI/CD.
+> **Scope (explicit N/A).** Quorum is **CLI/Docker only**: there is no web frontend, relational database, HTTP REST API, or authentication/user accounts. The **deterministic core has no AI**; an **opt-in advisory layer** (`--advice`) adds a local/remote LLM presentation layer that is **off by default** and **never** touches `correlationKey`/`fingerprint`/`confidence`/aggregated severity/the `fail-on` gate (without `--advice`, output is byte-identical). Because of this, whole classes of risk typical of *server-side* applications — injection in HTTP endpoints, PII leakage from a database, session/authentication compromise, service DDoS, runtime cloud cost — are treated as **N/A** with a technical rationale (see [§10 N/A Risks](#10-na-risks-by-architecture)). The cataloged risks reflect the *as-is* architecture: a *stateless* orchestrator that *shells out* to OSS scanners and runs in CI/CD *pipelines*.
 
 ---
 
-## 1. Metodologia
+## 1. Methodology
 
-### 1.1 Escalas
+### 1.1 Scales
 
-**Probabilidade** (P) — chance de o risco se materializar no horizonte de ~12 meses de operação:
+**Probability** (P) — chance the risk materializes over a ~12-month operating horizon:
 
-| Nível | Rótulo | Critério |
+| Level | Label | Criterion |
 |------|--------|----------|
-| 1 | Rara | Improvável; depende de evento externo incomum |
-| 2 | Baixa | Pode ocorrer, mas não é esperado |
-| 3 | Média | Plausível dentro do ciclo normal de uso |
-| 4 | Alta | Esperado ocorrer ao menos uma vez |
-| 5 | Quase certa | Recorrente / contínuo por natureza |
+| 1 | Rare | Unlikely; depends on an uncommon external event |
+| 2 | Low | Can occur, but not expected |
+| 3 | Medium | Plausible within the normal usage cycle |
+| 4 | High | Expected to occur at least once |
+| 5 | Almost certain | Recurring / continuous by nature |
 
-**Impacto** (I) — consequência caso o risco se materialize:
+**Impact** (I) — consequence should the risk materialize:
 
-| Nível | Rótulo | Critério |
+| Level | Label | Criterion |
 |------|--------|----------|
-| 1 | Insignificante | Cosmético; sem efeito no resultado do scan |
-| 2 | Menor | Degradação localizada; contornável |
-| 3 | Moderado | Falha parcial; resultado menos confiável, mas detectável |
-| 4 | Grave | Falso negativo silencioso ou *gate* incorreto em CI |
-| 5 | Crítico | Comprometimento de *supply chain* / decisão de segurança errada em produção |
+| 1 | Insignificant | Cosmetic; no effect on the scan result |
+| 2 | Minor | Localized degradation; workaround-able |
+| 3 | Moderate | Partial failure; less trustworthy result, but detectable |
+| 4 | Severe | Silent false negative or incorrect CI *gate* |
+| 5 | Critical | *Supply chain* compromise / wrong security decision in production |
 
-### 1.2 Severidade (matriz P × I)
+### 1.2 Severity (P × I matrix)
 
-A **severidade** é o produto `P × I`, classificado em faixas:
+**Severity** is the product `P × I`, classified into bands:
 
-| Faixa (P×I) | Severidade | Ação esperada |
+| Band (P×I) | Severity | Expected action |
 |-------------|-----------|---------------|
-| 1–4 | 🟢 Baixa | Aceitar / monitorar |
-| 5–9 | 🟡 Média | Mitigar quando viável; revisar periodicamente |
-| 10–14 | 🟠 Alta | Mitigação ativa exigida; *owner* nomeado |
-| 15–25 | 🔴 Crítica | Mitigação prioritária; bloqueia "pronto para produção" |
+| 1–4 | 🟢 Low | Accept / monitor |
+| 5–9 | 🟡 Medium | Mitigate when feasible; review periodically |
+| 10–14 | 🟠 High | Active mitigation required; named *owner* |
+| 15–25 | 🔴 Critical | Priority mitigation; blocks "production-ready" |
 
-### 1.3 Matriz de calor (heatmap textual)
+### 1.3 Heatmap (textual)
 
-Cada célula lista os IDs de risco cuja combinação `(P, I)` cai ali. Veja o catálogo nas seções 2–8.
+Each cell lists the risk IDs whose `(P, I)` combination falls there. See the catalog in sections 2–9.
 
 ```text
-            IMPACTO →
-            1(Insig)   2(Menor)   3(Moder)        4(Grave)        5(Crítico)
-P  5 ┃        ·          ·          T-01            T-02,O-01       ·
-R  4 ┃        ·          T-06,T-07  S-03,O-02       T-03,T-04,S-04  S-01
-O  3 ┃        ·          N-02       T-05,N-01,S-05  S-02,I-01,O-03  L-01
-B  2 ┃        ·          F-02       L-02,I-02       F-01,I-03       ·
-.  1 ┃        ·          ·          ·               N-03            ·
-     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-      Legenda severidade:  🟢 baixa(≤4)  🟡 média(5–9)  🟠 alta(10–14)  🔴 crítica(≥15)
+            IMPACT →
+            1(Insig)   2(Minor)      3(Moder)           4(Severe)          5(Critical)
+P  5 ┃        ·          ·             T-01               T-02,O-01          ·
+R  4 ┃        ·          T-06,T-07     S-03,O-02          T-03,T-04,S-04     S-01
+O  3 ┃        ·          N-02,A-01     T-05,N-01,S-05     S-02,I-01,O-03     L-01
+B  2 ┃        ·          F-02,A-04     L-02,I-02,A-03     F-01,I-03,A-02,A-05  ·
+.  1 ┃        ·          ·             ·                  N-03               ·
+     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      Severity legend:  🟢 low(≤4)  🟡 medium(5–9)  🟠 high(10–14)  🔴 critical(≥15)
 ```
 
 ```mermaid
 quadrantChart
-    title Risco — Probabilidade x Impacto
-    x-axis "Impacto baixo" --> "Impacto alto"
-    y-axis "Prob. baixa" --> "Prob. alta"
-    quadrant-1 "Crítico (mitigar já)"
-    quadrant-2 "Monitorar prob."
-    quadrant-3 "Aceitar / monitorar"
-    quadrant-4 "Mitigar impacto"
-    "T-02 saída scanner": [0.78, 0.92]
-    "T-03 crosswalk parcial": [0.80, 0.80]
-    "T-04 falso merge MISCONFIG": [0.78, 0.80]
-    "S-01 supply chain scanners": [0.95, 0.80]
-    "S-04 mount errado": [0.80, 0.78]
-    "S-05 grype DB velho": [0.62, 0.62]
-    "T-07 DoS saída/alvo gigante": [0.55, 0.40]
-    "O-01 0 findings = seguro": [0.92, 0.95]
-    "S-02 não verificar assinatura": [0.62, 0.60]
-    "T-01 OSV indisponível": [0.55, 0.90]
+    title Risk — Probability x Impact
+    x-axis "Low impact" --> "High impact"
+    y-axis "Low prob." --> "High prob."
+    quadrant-1 "Critical (mitigate now)"
+    quadrant-2 "Monitor prob."
+    quadrant-3 "Accept / monitor"
+    quadrant-4 "Mitigate impact"
+    "T-02 scanner output": [0.78, 0.92]
+    "T-03 partial crosswalk": [0.80, 0.80]
+    "T-04 false MISCONFIG merge": [0.78, 0.80]
+    "S-01 scanner supply chain": [0.95, 0.80]
+    "S-04 wrong mount": [0.80, 0.78]
+    "S-05 stale grype DB": [0.62, 0.62]
+    "T-07 DoS huge output/target": [0.55, 0.40]
+    "O-01 0 findings = safe": [0.92, 0.95]
+    "S-02 skipping signature check": [0.62, 0.60]
+    "T-01 OSV unavailable": [0.55, 0.90]
     "I-03 GHCR/Actions outage": [0.78, 0.35]
-    "L-01 bus factor OSS": [0.62, 0.58]
+    "L-01 OSS bus factor": [0.62, 0.58]
+    "A-02 remote egress leak": [0.65, 0.30]
+    "A-01 hallucinated advice": [0.40, 0.35]
 ```
 
 ---
 
-## 2. Riscos Técnicos
+## 2. Technical Risks
 
-Relacionados a corretude do produto, dependências de saída dos **12 scanners** (`trivy`, `grype`, `checkov`, `kics`, `dockle`, `kubescape`, `polaris`, `kube-score`, `terrascan`, `tfsec`, `regula`, `conftest`), correlação e consenso.
+Related to product correctness, dependency on the output of the **12 scanners** (`trivy`, `grype`, `checkov`, `kics`, `dockle`, `kubescape`, `polaris`, `kube-score`, `terrascan`, `tfsec`, `regula`, `conftest`), correlation and consensus.
 
-| ID | Descrição | P | I | Sev | Mitigação | Owner | Status |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
 |----|-----------|---|---|-----|-----------|-------|--------|
-| **T-01** | **OSV.dev indisponível ou lenta** durante a resolução de aliases (CVE↔GHSA). Sem resolução, o mesmo bug reportado como `GHSA-…` (Grype) e `CVE-…` (Trivy) pode virar dois findings e quebrar o consenso de VULN. | 3 | 5 | 🟠 15→**Alta** (cap. faixa) | **Degradação graciosa já implementada** ([`DESIGN.md` §7](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)): falha de rede ⇒ usa o id como veio, nunca derruba o scan. Cache local (`~/.cache/quorum/aliases.json`, perm `0600` + `schemaVersion`) reduz dependência. `--offline` desliga OSV deterministicamente. Aliases finding-local (Grype `relatedVulnerabilities`) cobrem parte dos casos sem rede. Id validado e `url.PathEscape` na chamada ([`osv.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/alias/osv.go)). | Core / Alias | Mitigado (residual: under-merge de VULN sob rede ruim) |
-| **T-02** | **Mudança de formato de saída de um scanner externo** (qualquer dos 12 muda JSON/SARIF entre versões), quebrando o *parser* do adapter e produzindo findings ausentes ou malformados. Risco **residual central** do produto. | 5 | 4 | 🔴 20 **Crítica** | **Teste de contrato por adapter** contra *fixtures* versionadas da saída real (`internal/adapter/testdata`, `realdata_test.go`, [`DESIGN.md` §5](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)); o teste quebra antes da produção. Pinagem de versão de scanner por `@sha256` na imagem `:full` ([`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)). Renovar *fixtures* a cada *bump* de versão. Cobertura de testes exigida no CI. | Adapters | Mitigado (detecção em CI) |
-| **T-03** | **Cobertura parcial do crosswalk de consenso.** Os mapeamentos em `crosswalk/{aws,azure,gcp,k8s}.yaml` foram **derivados de saída real** de scanner (não são mais ilustrativos), mas cobrem um subconjunto de controles (AWS S3/IAM/EBS/SG/RDS/KMS/CloudTrail/VPC-flow-logs; Azure Storage/Key Vault; GCP bucket/firewall/SQL; K8s C-#### de kubescape × polaris × kube-score). Controle fora do mapa fica **isolado** (sem consenso), não errado. | 4 | 4 | 🔴 16 **Crítica** | Regra "na dúvida, não una": controle sem mapeamento fica `unmapped`, nunca chutado (**false split > false merge**, [`DESIGN.md` §6](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)) — falha é segura. Mapeamentos com IDs reais (AVD nativo do Trivy, UUIDs de KICS, C-#### do kubescape) checados semanticamente contra a saída. `tfsec` auto-correlaciona com `trivy` (emite AVD nativo). Crosswalk plugável via `--crosswalk`. RBAC de K8s segue **single-engine** (kubescape RBAC exige contexto de cluster) — documentado. | Crosswalk / Conteúdo | Mitigado parcial (ampliar cobertura p/ prod) |
-| **T-04** | **Falso *merge* (over-merge) em MISCONFIG.** Por limitação conhecida, MISCONFIG correlaciona por `basename(file) + resourceType + canonicalControl`; dois recursos distintos do mesmo tipo com o mesmo controle no mesmo arquivo podem fundir-se ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) "Known limitations"). | 4 | 4 | 🔴 16 **Crítica** | Princípio de design *false split > false merge* mitiga o **inverso** (não funde por padrão), mas este caso específico é trade-off aceito e **documentado**. Identidade por-recurso rastreada para release futuro. | Core / Correlate | Aberto (limitação documentada) |
-| **T-05** | **Confiança (`confidence`) mal calibrada.** A fórmula pondera nº de engines (log), diversidade de categoria, severidade e confirmação autoritativa ([`DESIGN.md` §9](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)); pesos fixos podem priorizar mal em domínios específicos, agora com mais engines contribuindo por finding. | 3 | 3 | 🟡 9 **Média** | Score determinístico e auditável; `detectedBy`/`detectionCount` expostos no relatório para o humano reavaliar. Contagem bruta deliberadamente **não** é confiança. Pesos versionáveis. | Consensus | Monitorar |
-| **T-06** | **Timeout por scanner / *probe* de versão mal dimensionados.** *Probe* default 60s (`defaultProbeTime`) e `--timeout` 5m; com 12 scanners no fan-out, em *runner* lento/saturado um scanner saudável pode ser marcado `unavailable`/`timeout`. | 4 | 2 | 🟡 8 **Média** | *Probe* generoso (60s) e distingue timeout/killed(OOM)/não-instalado com mensagens acionáveis ([`orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go), `runOne`). `ProbeTime`/`PerScannerTime` configuráveis; `--scanners` escopa o pool. Status sempre reportado (transparência). | Orchestrator | Mitigado |
-| **T-07** | **Exaustão de memória por saída ou alvo gigante (DoS).** Um scanner que despeja JSON/SARIF descomunal, ou um alvo (repo/manifesto) muito grande, poderia estourar a RAM do processo/runner no fan-out paralelo. | 4 | 2 | 🟡 8 **Média** | **Caps de DoS já implementados**: leitura de saída limitada a `QUORUM_MAX_OUTPUT_BYTES` (default **512 MiB**, aborta com erro acionável em vez de OOM — [`adapter.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/adapter.go)) e tamanho de alvo em disco limitado a `QUORUM_MAX_TARGET_BYTES` (default **20 GiB** — [`scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go)). Ambos ajustáveis/desligáveis por env. | Adapters / Orchestrator | Mitigado |
+| **T-01** | **OSV.dev unavailable or slow** during alias resolution (CVE↔GHSA). Without resolution, the same bug reported as `GHSA-…` (Grype) and `CVE-…` (Trivy) may become two findings and break VULN consensus. | 3 | 5 | 🟠 15→**High** (band cap) | **Graceful degradation already implemented** ([`DESIGN.md` §7](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)): network failure ⇒ uses the id as-is, never brings down the scan. Local cache (`~/.cache/quorum/aliases.json`, perm `0600` + `schemaVersion`) reduces dependency. `--offline` disables OSV deterministically. Finding-local aliases (Grype `relatedVulnerabilities`) cover part of the cases without network. Id validated and `url.PathEscape` on the call ([`osv.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/alias/osv.go)). | Core / Alias | Mitigated (residual: VULN under-merge under poor network) |
+| **T-02** | **Change in an external scanner's output format** (any of the 12 changes JSON/SARIF between versions), breaking the adapter *parser* and producing missing or malformed findings. **Central residual** risk of the product. | 5 | 4 | 🔴 20 **Critical** | **Contract test per adapter** against versioned *fixtures* of the real output (`internal/adapter/testdata`, `realdata_test.go`, [`DESIGN.md` §5](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)); the test breaks before production. Scanner version pinning by `@sha256` in the `:full` image ([`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)). Refresh *fixtures* on every version *bump*. Test coverage required in CI. | Adapters | Mitigated (CI detection) |
+| **T-03** | **Partial coverage of the consensus crosswalk.** The mappings in `crosswalk/{aws,azure,gcp,k8s}.yaml` were **derived from real scanner output** (no longer illustrative), but cover a subset of controls (AWS S3/IAM/EBS/SG/RDS/KMS/CloudTrail/VPC-flow-logs; Azure Storage/Key Vault; GCP bucket/firewall/SQL; K8s C-#### from kubescape × polaris × kube-score). A control outside the map remains **isolated** (no consensus), not wrong. | 4 | 4 | 🔴 16 **Critical** | "When in doubt, don't merge" rule: an unmapped control stays `unmapped`, never guessed (**false split > false merge**, [`DESIGN.md` §6](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)) — the failure is safe. Mappings with real IDs (Trivy-native AVD, KICS UUIDs, kubescape C-####) semantically checked against output. `tfsec` auto-correlates with `trivy` (emits native AVD). Pluggable crosswalk via `--crosswalk`. K8s RBAC stays **single-engine** (kubescape RBAC requires cluster context) — documented. | Crosswalk / Content | Partially mitigated (expand coverage for prod) |
+| **T-04** | **False *merge* (over-merge) in MISCONFIG.** By a known limitation, MISCONFIG correlates by `basename(file) + resourceType + canonicalControl`; two distinct resources of the same type with the same control in the same file may merge ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) "Known limitations"). | 4 | 4 | 🔴 16 **Critical** | The *false split > false merge* design principle mitigates the **inverse** (does not merge by default), but this specific case is an accepted and **documented** trade-off. Per-resource identity tracked for a future release. | Core / Correlate | Open (documented limitation) |
+| **T-05** | **Miscalibrated confidence (`confidence`).** The formula weights number of engines (log), category diversity, severity and authoritative confirmation ([`DESIGN.md` §9](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)); fixed weights may prioritize poorly in specific domains, now with more engines contributing per finding. | 3 | 3 | 🟡 9 **Medium** | Deterministic and auditable score; `detectedBy`/`detectionCount` exposed in the report for the human to re-assess. Raw count is deliberately **not** confidence. Versionable weights. | Consensus | Monitor |
+| **T-06** | **Per-scanner timeout / version *probe* poorly sized.** Default *probe* 60s (`defaultProbeTime`) and `--timeout` 5m; with 12 scanners in the fan-out, on a slow/saturated *runner* a healthy scanner may be marked `unavailable`/`timeout`. | 4 | 2 | 🟡 8 **Medium** | Generous *probe* (60s) and distinguishes timeout/killed(OOM)/not-installed with actionable messages ([`orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go), `runOne`). `ProbeTime`/`PerScannerTime` configurable; `--scanners` scopes the pool. Status always reported (transparency). | Orchestrator | Mitigated |
+| **T-07** | **Memory exhaustion from huge output or target (DoS).** A scanner dumping an outsized JSON/SARIF, or a very large target (repo/manifest), could blow up process/runner RAM in the parallel fan-out. | 4 | 2 | 🟡 8 **Medium** | **DoS caps already implemented**: output read capped at `QUORUM_MAX_OUTPUT_BYTES` (default **512 MiB**, aborts with an actionable error instead of OOM — [`adapter.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/adapter.go)) and on-disk target size capped at `QUORUM_MAX_TARGET_BYTES` (default **20 GiB** — [`scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go)). Both adjustable/disable-able via env. | Adapters / Orchestrator | Mitigated |
 
 ---
 
-## 3. Riscos de Negócio
+## 3. Business Risks
 
-| ID | Descrição | P | I | Sev | Mitigação | Owner | Status |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
 |----|-----------|---|---|-----|-----------|-------|--------|
-| **N-01** | **Proposta de valor não compreendida** ("é só mais um wrapper de scanner"). O diferencial é a camada de correlação + consenso (agora ativa em SCA **e** MISCONFIG/K8s via crosswalk), não a detecção. | 3 | 3 | 🟡 9 **Média** | Posicionamento claro na doc: "**não é mais um scanner**" ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [01 — Visão Geral](01-visao-geral.md)). Exemplo de `detectionCount`/`confidence` no topo do README. Docs publicados no GitHub Pages (MkDocs Material). | Produto / Docs | Mitigado |
-| **N-02** | **Baixa adoção por atrito de instalação** de múltiplos scanners (agora 12). | 3 | 2 | 🟡 6 **Média** | Imagem `:full` self-contained (todos os 12 scanners bundled) + GitHub Action composite (`uses:`) elimina instalação. Modo `:slim` para quem já tem scanners no PATH. | Distribuição | Mitigado |
-| **N-03** | **Concorrência / sobreposição com plataformas SaaS de ASPM.** | 1 | 4 | 🟢 4 **Baixa** | Nicho deliberado: leve, plugável, CLI/Docker, sem *lock-in*, sem painel/daemon. Complementa (gera SARIF p/ GitHub code scanning / DefectDojo) em vez de competir. | Produto | Aceitar |
+| **N-01** | **Value proposition not understood** ("it's just another scanner wrapper"). The differentiator is the correlation + consensus layer (now active in SCA **and** MISCONFIG/K8s via crosswalk), not detection. | 3 | 3 | 🟡 9 **Medium** | Clear positioning in the docs: "**not just another scanner**" ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [01 — Overview](01-visao-geral.md)). `detectionCount`/`confidence` example at the top of the README. Docs published on GitHub Pages (MkDocs Material). | Product / Docs | Mitigated |
+| **N-02** | **Low adoption due to installation friction** of multiple scanners (now 12). | 3 | 2 | 🟡 6 **Medium** | Self-contained `:full` image (all 12 scanners bundled) + GitHub Action composite (`uses:`) removes installation. `:slim` mode for those who already have scanners on the PATH. | Distribution | Mitigated |
+| **N-03** | **Competition / overlap with SaaS ASPM platforms.** | 1 | 4 | 🟢 4 **Low** | Deliberate niche: lightweight, pluggable, CLI/Docker, no *lock-in*, no dashboard/daemon. Complements (produces SARIF for GitHub code scanning / DefectDojo) rather than competing. | Product | Accept |
 
 ---
 
-## 4. Riscos de Segurança
+## 4. Security Risks
 
-| ID | Descrição | P | I | Sev | Mitigação | Owner | Status |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
 |----|-----------|---|---|-----|-----------|-------|--------|
-| **S-01** | **Comprometimento de *supply chain* via binários de scanner embutidos** na imagem `:full`. Os 12 binários fazem parte do *trust boundary* do usuário; houve incidente de supply chain em Actions de scanners em 2026 ([`DESIGN.md` §12](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). | 4 | 5 | 🔴 20 **Crítica** | **Endurecido em código**: cada ferramenta agora é obtida por **checksum/`@sha256` verificado** no build (`trivy`/`kics` por digest de imagem; `dockle`/`kubescape`/`polaris`/`kube-score`/`tfsec`/`terrascan`/`regula`/`conftest` por `sha256sum -c`; grype/syft via instaladores oficiais checksum-verificados) e bases pinadas por sha256 ([`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)). Imagens/binários do Quorum assinados **keyless com cosign (OIDC, com retry)** + **atestação SLSA build-provenance** e **SBOM SPDX atestado** (`actions/attest-build-provenance`, `actions/attest-sbom`, BuildKit `sbom:true`), verificados end-to-end no próprio release ([`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml), [`.goreleaser.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.goreleaser.yaml)). Action composite **cosign-verifica a imagem antes de rodar** ([`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml)). | Supply chain / Release | Mitigado (residual: confiança nos publishers dos scanners) |
-| **S-02** | **Usuário não verifica a assinatura/atestação** antes de rodar a imagem/binário, aceitando artefato adulterado. | 3 | 4 | 🟠 12 **Alta** | Comandos `cosign verify` e `gh attestation verify` documentados no README; tag móvel `v0` (avançada automaticamente por [`tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml)) recomenda pin por `@<sha>` em produção. Verificação **default** no Action composite. | Docs / Release | Mitigado (ação fica com o usuário) |
-| **S-03** | **Vazamento de segredos via campo `Raw`/`Match`** (payload do scanner preservado no `Finding`) caso a saída inclua segredos detectados (`TypeSecret` do Trivy). | 4 | 3 | 🟠 12→**Média** (residual) | **Redação implementada**: o `Match` do Trivy nunca é armazenado em claro — apenas um trecho redigido é mantido (`redactSecretText`, [`trivy.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/trivy.go)). `--min-severity`/baseline filtram; relatório é artefato controlado pelo usuário (CLI/Docker, sem upload automático). Ainda tratar artefatos SARIF/JSON como sensíveis nos pipelines. | Core / Docs | Mitigado (redação em código) |
-| **S-04** | ***Bind mount* malformado ⇒ falso negativo.** `-v "%cd%/work"` (sem `:`) monta `/work` vazio e reporta **0 findings** para tudo — um falso negativo, não atestado de segurança ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md)). | 4 | 4 | 🔴 16 **Crítica** | Aviso explícito e exemplos por shell (cmd/PowerShell/bash) no README. **Status por scanner** (`ran`/`skipped`/`unavailable`) e o lema *"0 findings is not proof of safety"* ajudam a detectar. No Action, `--type image` **auto-monta `/var/run/docker.sock`** (evita falso-zero em scan de imagem local) e avisa quando o socket está ausente ([`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml)). | Docs / Orchestrator | Mitigado parcialmente (detecção indireta) |
-| **S-05** | **Banco de vulnerabilidades do Grype envelhecendo.** A imagem `:full` traz o **grype DB pré-cacheado**; sem atualização, CVEs recentes deixam de ser detectados (falso negativo). | 3 | 3 | 🟡 9 **Média** | DB pré-cacheado com `GRYPE_DB_VALIDATE_AGE=false` (não expira ⇒ não falha o scan por idade, garante *offline*/determinístico — [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)). Em ambiente com rede, Grype pode atualizar o DB. **Residual**: DB fixo fica desatualizado — reconstruir/republicar `:full` periodicamente e documentar a data do DB empacotado. | Release / Distribuição | Mitigado (residual: cadência de rebuild a definir) |
+| **S-01** | ***Supply chain* compromise via scanner binaries embedded** in the `:full` image. The 12 binaries are part of the user's *trust boundary*; there was a supply-chain incident in scanner Actions in 2026 ([`DESIGN.md` §12](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). | 4 | 5 | 🔴 20 **Critical** | **Hardened in code**: each tool is now obtained via **verified checksum/`@sha256`** at build (`trivy`/`kics` by image digest; `dockle`/`kubescape`/`polaris`/`kube-score`/`tfsec`/`terrascan`/`regula`/`conftest` via `sha256sum -c`; grype/syft via checksum-verified official installers) and base images pinned by sha256 ([`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)). Quorum images/binaries signed **keyless with cosign (OIDC, with retry)** + **SLSA build-provenance attestation** and **attested SPDX SBOM** (`actions/attest-build-provenance`, `actions/attest-sbom`, BuildKit `sbom:true`), verified end-to-end within the release itself ([`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml), [`.goreleaser.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.goreleaser.yaml)). The knowledge pack + crosswalk get their own **SLSA build-provenance attestation** each release (`knowledge` job). Composite Action **cosign-verifies the image before running** ([`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml)). | Supply chain / Release | Mitigated (residual: trust in the scanner publishers) |
+| **S-02** | **User does not verify the signature/attestation** before running the image/binary, accepting a tampered artifact. | 3 | 4 | 🟠 12 **High** | `cosign verify`, `gh attestation verify` (images, binaries **and** knowledge pack) documented in the README; the moving `v0` tag (auto-advanced by [`tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml)) recommends pinning by `@<sha>` in production. **Default** verification in the composite Action. | Docs / Release | Mitigated (action left to the user) |
+| **S-03** | **Secret leakage via the `Raw`/`Match` field** (scanner payload preserved in the `Finding`) if the output includes detected secrets (Trivy `TypeSecret`). | 4 | 3 | 🟠 12→**Medium** (residual) | **Redaction implemented**: Trivy's `Match` is never stored in clear — only a redacted snippet is kept (`redactSecretText`, [`trivy.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/trivy.go)). `--min-severity`/baseline filter; the report is a user-controlled artifact (CLI/Docker, no automatic upload). Still treat SARIF/JSON artifacts as sensitive in pipelines. | Core / Docs | Mitigated (redaction in code) |
+| **S-04** | **Malformed *bind mount* ⇒ false negative.** `-v "%cd%/work"` (without `:`) mounts an empty `/work` and reports **0 findings** for everything — a false negative, not a security attestation ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md)). | 4 | 4 | 🔴 16 **Critical** | Explicit warning and per-shell examples (cmd/PowerShell/bash) in the README. **Per-scanner status** (`ran`/`skipped`/`unavailable`) and the motto *"0 findings is not proof of safety"* help detect it. In the Action, `--type image` **auto-mounts `/var/run/docker.sock`** (avoids false-zero on local image scan) and warns when the socket is absent ([`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml)). | Docs / Orchestrator | Partially mitigated (indirect detection) |
+| **S-05** | **Grype vulnerability database aging.** The `:full` image ships the **grype DB pre-cached**; without an update, recent CVEs stop being detected (false negative). | 3 | 3 | 🟡 9 **Medium** | DB pre-cached with `GRYPE_DB_VALIDATE_AGE=false` (does not expire ⇒ does not fail the scan by age, guarantees *offline*/deterministic — [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)). In a networked environment, Grype can update the DB. **Residual**: fixed DB becomes stale — rebuild/republish `:full` periodically and document the packaged DB date. | Release / Distribution | Mitigated (residual: rebuild cadence TBD) |
 
 ---
 
-## 5. Riscos de Operação
+## 5. Operations Risks
 
-| ID | Descrição | P | I | Sev | Mitigação | Owner | Status |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
 |----|-----------|---|---|-----|-----------|-------|--------|
-| **O-01** | **"0 findings" interpretado como "está seguro"** quando, na verdade, nenhum scanner rodou (ausente, OOM, timeout, alvo errado). | 5 | 4 | 🔴 20 **Crítica** | Parte central do produto: **status por scanner** em todo relatório e o lema *"0 findings is not proof of safety"* ([`orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go) `ScannerRun`, [`DESIGN.md` §14](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). Resumo no stderr; `--log-format text\|json` e métricas Prometheus opcionais (`--metrics`) dão observabilidade em CI. | Orchestrator / Docs | Mitigado |
-| **O-02** | **Scanner ausente no modo `:slim`** (orquestrador chama scanners do PATH) ⇒ cobertura reduzida silenciosamente, agora com 12 scanners possíveis. | 4 | 3 | 🟠 12 **Alta** | Scanner ausente vira `unavailable` e é pulado — o scan **nunca falha só por isso**, mas o status é reportado. `list-scanners` mostra o registrado. Imagem `:full` evita o problema. `conftest` sem política em `./policy` é reportado como `error` (policy-as-code é opt-in). | Orchestrator | Mitigado |
-| **O-03** | **Configuração de gate errada** (`--fail-on`/`--min-severity`) deixa passar risco real ou barra builds indevidamente; confusão de exit codes (`1` gate vs `2` erro). | 3 | 4 | 🟠 12 **Alta** | Exit codes documentados (`0` ok / `1` gate / `2` erro). Baseline `.quorumignore` por fingerprint com supressões **sempre logadas**. Exemplos de CI prontos em `examples/ci/`. | Docs / CLI | Mitigado |
+| **O-01** | **"0 findings" interpreted as "it's secure"** when in fact no scanner ran (absent, OOM, timeout, wrong target). | 5 | 4 | 🔴 20 **Critical** | Central to the product: **per-scanner status** in every report and the motto *"0 findings is not proof of safety"* ([`orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go) `ScannerRun`, [`DESIGN.md` §14](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). Summary on stderr; `--log-format text\|json` and optional Prometheus metrics (`--metrics`) give observability in CI. | Orchestrator / Docs | Mitigated |
+| **O-02** | **Scanner absent in `:slim` mode** (orchestrator calls scanners from the PATH) ⇒ silently reduced coverage, now with 12 possible scanners. | 4 | 3 | 🟠 12 **High** | An absent scanner becomes `unavailable` and is skipped — the scan **never fails just because of that**, but the status is reported. `list-scanners` shows the registered ones. The `:full` image avoids the problem. `conftest` with no policy in `./policy` is reported as `error` (policy-as-code is opt-in). | Orchestrator | Mitigated |
+| **O-03** | **Wrong gate configuration** (`--fail-on`/`--min-severity`) lets real risk through or blocks builds unduly; exit-code confusion (`1` gate vs `2` error). | 3 | 4 | 🟠 12 **High** | Exit codes documented (`0` ok / `1` gate / `2` error). `.quorumignore` baseline by fingerprint with suppressions **always logged**. Ready-made CI examples in `examples/ci/`. | Docs / CLI | Mitigated |
 
 ---
 
-## 6. Riscos de Infraestrutura
+## 6. Infrastructure Risks
 
-| ID | Descrição | P | I | Sev | Mitigação | Owner | Status |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
 |----|-----------|---|---|-----|-----------|-------|--------|
-| **I-01** | **OOM / *runner* sem memória** mata o *probe* ou o scanner (12 scanners potencialmente pesados lançados em paralelo no fan-out). | 3 | 4 | 🟠 12 **Alta** | `killedSignal` detecta `signal: killed` e emite mensagem acionável ("likely OOM — increase container memory") ([`orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go)). `--scanners` permite escopar o pool. Caps de DoS (T-07) evitam OOM por saída/alvo gigante. *Probe* generoso de 60s. | Orchestrator / Infra | Mitigado |
-| **I-02** | **`:full` é `linux/amd64` apenas** (sem arm64); usuários em arm precisam do `:slim` (amd64+arm64) ou binário nativo. | 2 | 3 | 🟡 6 **Média** | Trade-off documentado: `:full` amd64 (todos os 12 scanners), `:slim` multiarch ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) tabela de tags). Binários nativos via GoReleaser para várias plataformas. | Distribuição | Aceitar (documentado) |
-| **I-03** | **Indisponibilidade do GHCR / GitHub Actions** afeta release e *pull* da imagem; dependência de infraestrutura de **terceiros**. | 2 | 4 | 🟡 8 **Média** | Imagens são *cacheáveis*; binários nativos como alternativa de distribuição. CI/CD via PR para `main`; release por tag semver restrita (`v[0-9]+.[0-9]+.[0-9]+`). Risco **residual** por ser plataforma externa. | Release / Infra | Aceitar (dependência de plataforma) |
+| **I-01** | **OOM / *runner* out of memory** kills the *probe* or the scanner (12 potentially heavy scanners launched in parallel in the fan-out). | 3 | 4 | 🟠 12 **High** | `killedSignal` detects `signal: killed` and emits an actionable message ("likely OOM — increase container memory") ([`orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go)). `--scanners` allows scoping the pool. DoS caps (T-07) prevent OOM from huge output/target. Generous 60s *probe*. | Orchestrator / Infra | Mitigated |
+| **I-02** | **`:full` is `linux/amd64` only** (no arm64); arm users need `:slim` (amd64+arm64) or a native binary. | 2 | 3 | 🟡 6 **Medium** | Documented trade-off: `:full` amd64 (all 12 scanners), `:slim` multiarch ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) tag table). Native binaries via GoReleaser for several platforms. | Distribution | Accept (documented) |
+| **I-03** | **GHCR / GitHub Actions unavailability** affects release and image *pull*; dependency on **third-party** infrastructure. | 2 | 4 | 🟡 8 **Medium** | Images are *cacheable*; native binaries as an alternative distribution. CI/CD via PR to `main`; release by restricted semver tag (`v[0-9]+.[0-9]+.[0-9]+`). **Residual** risk since it is an external platform. | Release / Infra | Accept (platform dependency) |
 
 ---
 
-## 7. Riscos Financeiros
+## 7. Financial Risks
 
-O Quorum é OSS, CLI/Docker, **sem serviço persistente nem cloud de runtime próprio**, o que limita drasticamente a exposição financeira (sem custo de infra de produção, sem cobrança por uso).
+Quorum is OSS, CLI/Docker, **with no persistent service nor its own runtime cloud**, which drastically limits financial exposure (no production infra cost, no usage-based billing).
 
-| ID | Descrição | P | I | Sev | Mitigação | Owner | Status |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
 |----|-----------|---|---|-----|-----------|-------|--------|
-| **F-01** | **Custo de minutos de CI / armazenamento de pacotes** no provedor (GitHub Actions/GHCR) cresce com a matriz de build (multi-arch, 12 scanners, atestações SLSA/SBOM). | 2 | 4 | 🟡 8 **Média** | Release acionado só por tag semver (não em todo push); `:full` restrito a amd64 reduz matriz; *caches* de build; grype DB pré-cacheado. | Release / Infra | Mitigar |
-| **F-02** | **Custo de manutenção / tempo de mantenedores** (esforço, não desembolso direto) para acompanhar versões de **12 scanners** + crosswalk. | 2 | 2 | 🟢 4 **Baixa** | Adapters plugáveis (isolam mudança); testes de contrato; crosswalk incremental derivado de saída real. Relacionado a **L-01** (*bus factor*). | Manutenção | Monitorar |
+| **F-01** | **CI-minute / package-storage cost** at the provider (GitHub Actions/GHCR) grows with the build matrix (multi-arch, 12 scanners, SLSA/SBOM attestations including the knowledge pack). | 2 | 4 | 🟡 8 **Medium** | Release triggered only by semver tag (not on every push); `:full` restricted to amd64 reduces the matrix; build *caches*; grype DB pre-cached. | Release / Infra | Mitigate |
+| **F-02** | **Maintenance cost / maintainer time** (effort, not direct outlay) to track versions of **12 scanners** + crosswalk + knowledge pack. | 2 | 2 | 🟢 4 **Low** | Pluggable adapters (isolate change); contract tests; incremental crosswalk derived from real output; evals harness ([`internal/evals`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/evals)) keeps advisory data honest in CI. Related to **L-01** (*bus factor*). | Maintenance | Monitor |
 
 ---
 
-## 8. Riscos Legais
+## 8. Legal Risks
 
-| ID | Descrição | P | I | Sev | Mitigação | Owner | Status |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
 |----|-----------|---|---|-----|-----------|-------|--------|
-| **L-01** | **Bus factor / sustentabilidade da manutenção OSS.** Dependência de poucos mantenedores e de **12 projetos OSS externos** — alguns em manutenção reduzida ou arquivados (ex.: `tfsec` absorvido pelo Trivy mas ainda embutido; `terrascan` arquivado em nov/2025 mas empacotado, [`DESIGN.md` §2](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). | 3 | 5 | 🔴 15 **Crítica** | Arquitetura de **adapters plugáveis**: trocar um scanner morto = trocar um adapter, sem tocar no core ([`DESIGN.md` §1](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). `tfsec` auto-correlaciona com `trivy` (AVD nativo), reduzindo o impacto de sua descontinuação. Escopo deliberadamente exclui ferramentas redundantes sem valor de consenso. Contribuições externas viabilizadas pela interface estável. | Manutenção / Comunidade | Aberto (risco estrutural de OSS) |
-| **L-02** | **Conformidade de licenças dos binários embutidos** na imagem `:full` (cada um dos 12 scanners distribuídos tem sua licença). | 2 | 3 | 🟡 6 **Média** | `THIRD_PARTY_NOTICES.md` cataloga as licenças de terceiros redistribuídas; auditar licença de cada binário distribuído na imagem ([`DESIGN.md` §14](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). Projeto sob Apache-2.0; `:slim` não redistribui binários de terceiros. | Legal / Release | Mitigado parcial (auditoria contínua recomendada) |
+| **L-01** | **Bus factor / sustainability of OSS maintenance.** Dependency on few maintainers and on **12 external OSS projects** — some in reduced maintenance or archived (e.g. `tfsec` absorbed by Trivy but still bundled; `terrascan` archived in Nov/2025 but packaged, [`DESIGN.md` §2](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). | 3 | 5 | 🔴 15 **Critical** | **Pluggable adapters** architecture: swapping a dead scanner = swapping one adapter, without touching the core ([`DESIGN.md` §1](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). `tfsec` auto-correlates with `trivy` (native AVD), reducing the impact of its discontinuation. Scope deliberately excludes redundant tools with no consensus value. External contributions enabled by the stable interface. | Maintenance / Community | Open (structural OSS risk) |
+| **L-02** | **License compliance of the embedded binaries** in the `:full` image (each of the 12 distributed scanners has its own license). | 2 | 3 | 🟡 6 **Medium** | `THIRD_PARTY_NOTICES.md` catalogs the redistributed third-party licenses; audit each binary's license distributed in the image ([`DESIGN.md` §14](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). Project under Apache-2.0; `:slim` does not redistribute third-party binaries. | Legal / Release | Partially mitigated (continuous audit recommended) |
 
 ---
 
-## 9. Riscos N/A (por arquitetura)
+## 9. Advisory (AI) Layer Risks — opt-in only
 
-Itens comuns em templates enterprise que **não se aplicam** ao Quorum, com justificativa técnica. Onde fizer sentido, há uma **Proposta futura** claramente separada.
+These risks **only apply when the advisory layer is enabled** via `--advice`. The layer is **off by default**, is **presentation-only**, and **never** touches `correlationKey`/`fingerprint`/`confidence`/aggregated severity/the `fail-on` gate — without `--advice` the output is byte-identical and none of these risks apply. The deterministic core has no AI. Phase 0 (curated remediation templates + OWASP references, [`internal/enrich`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/enrich)) and Phase 2 (RAG from a digest-pinned OWASP corpus, [`internal/rag`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/rag)) are deterministic and use no model by default; Phase 1 (local LLM) and Phase 3 (remote provider) are the model-backed, opt-in phases ([`internal/advisor`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/advisor)).
 
-| Categoria de risco (template) | Status | Justificativa |
+| ID | Description | P | I | Sev | Mitigation | Owner | Status |
+|----|-----------|---|---|-----|-----------|-------|--------|
+| **A-01** | **Hallucinated / incorrect natural-language advice** from the LLM (`--advice-provider=local\|remote`) — a wrong remediation recommendation misleads the user. | 3 | 2 | 🟡 6 **Medium** | **Presentation-only**: advice never changes correlation/consensus/severity/gate; the deterministic result stands alone. Every AI attachment is **labeled "AI-generated, advisory only"** ([`internal/advisor`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/advisor)). Deterministic Phase 0 templates + OWASP references are preferred and available with no model. `temperature=0` for reproducibility. Off by default. | Advisor | Mitigated (advisory framing) |
+| **A-02** | **Data egress leak via the remote provider** (`--advice-provider=remote`): the normalized finding leaves the host to an external API. | 2 | 4 | 🟡 8 **Medium** | **Explicit consent gate** `--advice-allow-egress` required; **BLOCKED by `--offline`**; only the **normalized finding** is sent — **never source code**. Auth via `QUORUM_ADVICE_API_KEY` env (Action forwards it as env, never inline). Local provider (on-host, e.g. Ollama) keeps data on the host. Off by default. | Advisor / Docs | Mitigated (consent + offline-block) |
+| **A-03** | **Bad `--fix=suggest` patch** proposes an incorrect or damaging change. | 2 | 3 | 🟡 6 **Medium** | **Verify-the-fix**: the patch is applied to a **temp copy**, **re-scanned with the same scanner**, and kept **only if the finding is gone and the file still parses** ([`internal/advisor/verify.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/advisor/verify.go)); it **never auto-applies**. The remote provider **refuses `--fix`** (would upload source). `--fix` defaults to `off`. Verify-the-fix rate tracked as an eval and metric. | Advisor | Mitigated (verify-the-fix + never auto-apply) |
+| **A-04** | **Non-reproducibility / non-determinism** of model output undermines auditability of the advisory attachment. | 2 | 2 | 🟢 4 **Low** | `temperature=0` + an **on-disk cache keyed by `fingerprint+provider+model`** ([`internal/advisor`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/advisor)) make attachments stable. Graceful degradation: if the model is unreachable, the report ships **without** AI advice and the **scan never fails**. | Advisor | Mitigated |
+| **A-05** | **Knowledge-pack / OWASP corpus tampering or drift** (`knowledge/*.yaml`, `knowledge/owasp/corpus.yaml`) feeds wrong Phase 0/Phase 2 content. | 2 | 4 | 🟡 8 **Medium** | Corpus is **versioned and DIGEST-PINNED**; `quorum advise-index` embeds it **preserving the pin**. The knowledge pack + crosswalk get a **SLSA build-provenance attestation** each release (verify with `gh attestation verify knowledge/owasp/corpus.yaml`). Retrieval is deterministic (lexical by default; semantic only when embedded). | Supply chain / Advisor | Mitigated (attestation + pin) |
+
+---
+
+## 10. N/A Risks (by architecture)
+
+Items common in enterprise templates that **do not apply** to Quorum, with a technical rationale. Where it makes sense, a clearly separated **future proposal** is noted.
+
+| Risk category (template) | Status | Rationale |
 |------------------------------|--------|---------------|
-| Injeção/OWASP em endpoints HTTP, CSRF, XSS | **N/A** | Não há frontend web nem API REST HTTP. O Quorum é um binário CLI / imagem Docker *stateless*. (Injeção de argumento em *shell-out* é tratada: alvo iniciando com `-` é recusado — [`scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go).) |
-| Vazamento de PII em banco de dados | **N/A** | Não há banco de dados relacional. O único estado persistente é o cache de aliases em `~/.cache/quorum/aliases.json` (IDs públicos de vuln, sem PII; perm `0600`). |
-| Comprometimento de autenticação/sessão/contas | **N/A** | Não há autenticação nem contas de usuário. Autorização é a do shell/CI onde o binário roda. |
-| Alucinação / *prompt injection* / custo de tokens de IA | **N/A** | Não há IA/LLM no produto. Correlação e consenso são determinísticos (funções puras dos dados normalizados). |
-| DDoS / disponibilidade de serviço *online* | **N/A** | Não há serviço/daemon exposto. A única chamada de saída (OSV.dev) é opcional e degrada graciosamente. Exaustão de recursos *local* é tratada por caps de DoS (T-07). |
-| Custo de cloud de runtime / *autoscaling* | **N/A** | Sem cloud de runtime próprio; executa no CI/host do usuário. |
-| Risco de *runtime security* (stream Falco/Tetragon) | **N/A hoje** | Modelo de *stream* fora de escopo. *Proposta futura:* módulo de runtime separado (roadmap [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md)/[`DESIGN.md` §13](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). |
+| Injection/OWASP in HTTP endpoints, CSRF, XSS | **N/A** | There is no web frontend or HTTP REST API. Quorum is a *stateless* CLI binary / Docker image. (Argument injection in *shell-out* is handled: a target starting with `-` is refused — [`scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go).) |
+| PII leakage in a database | **N/A** | There is no relational database. The only persistent state is the alias cache in `~/.cache/quorum/aliases.json` (public vuln IDs, no PII; perm `0600`) and the advisory cache (redacted attachments keyed by fingerprint). |
+| Authentication/session/account compromise | **N/A** | There is no authentication or user accounts. Authorization is that of the shell/CI where the binary runs. |
+| Hallucination / *prompt injection* / AI token cost | **N/A for the core; addressed in §9 when the advisory layer is enabled** | The deterministic core has **no AI** — correlation and consensus are pure functions of the normalized data. The **opt-in** advisory layer (`--advice`, off by default) can invoke a local/remote LLM; its risks (hallucination A-01, egress A-02, bad fix A-03, non-determinism A-04, corpus tampering A-05) are cataloged in [§9](#9-advisory-ai-layer-risks--opt-in-only). The **OWASP LLM Top 10** only applies when that layer is enabled. |
+| DDoS / *online* service availability | **N/A** | There is no exposed service/daemon. The only outbound call (OSV.dev, and the remote advisor when explicitly enabled) is optional and degrades gracefully. Local resource exhaustion is handled by DoS caps (T-07). |
+| Runtime cloud cost / *autoscaling* | **N/A** | No own runtime cloud; runs on the user's CI/host. |
+| *Runtime security* risk (Falco/Tetragon stream) | **N/A today** | *Stream* model out of scope. *Future proposal:* separate runtime module (roadmap [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md)/[`DESIGN.md` §13](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)). |
 
 ---
 
-## 10. Riscos críticos — visão consolidada
+## 11. Critical risks — consolidated view
 
 ```mermaid
 flowchart LR
-    subgraph criticos["🔴 Severidade Crítica (≥15)"]
-        T02["T-02 formato de saída do scanner muda"]
-        T03["T-03 crosswalk com cobertura parcial"]
-        T04["T-04 over-merge MISCONFIG"]
-        S01["S-01 supply chain dos scanners"]
-        S04["S-04 mount errado = 0 findings"]
-        O01["O-01 '0 findings' = seguro"]
-        L01["L-01 bus factor OSS"]
+    subgraph criticals["🔴 Critical Severity (≥15)"]
+        T02["T-02 scanner output format changes"]
+        T03["T-03 crosswalk with partial coverage"]
+        T04["T-04 MISCONFIG over-merge"]
+        S01["S-01 scanner supply chain"]
+        S04["S-04 wrong mount = 0 findings"]
+        O01["O-01 '0 findings' = safe"]
+        L01["L-01 OSS bus factor"]
     end
-    T02 --> contrato["Testes de contrato + fixtures versionadas"]
-    T03 --> nomatch["Regra do não-match (unmapped) + IDs reais"]
-    T04 --> futuro["Identidade per-recurso (futuro)"]
-    S01 --> cosign["cosign + SLSA + SBOM + scanners por sha256/checksum"]
-    S04 --> status["Status por scanner + lema 0!=seguro + auto-mount socket"]
+    T02 --> contract["Contract tests + versioned fixtures"]
+    T03 --> nomatch["No-match rule (unmapped) + real IDs"]
+    T04 --> future["Per-resource identity (future)"]
+    S01 --> cosign["cosign + SLSA + SBOM + scanners by sha256/checksum"]
+    S04 --> status["Per-scanner status + 0!=safe motto + auto-mount socket"]
     O01 --> status
-    L01 --> adapters["Adapters plugáveis"]
+    L01 --> adapters["Pluggable adapters"]
 ```
 
 ---
 
-## 11. Plano de tratamento (checklist acionável)
+## 12. Treatment plan (actionable checklist)
 
-Prioridade pelos riscos 🔴/🟠. Itens marcam o que **falta** consolidar para "pronto para produção". Itens já concluídos na v0.7.4 aparecem marcados.
+Prioritized by 🔴/🟠 risks. Items mark what is **still missing** to consolidate "production-ready". Items already completed in v0.8.3 appear checked.
 
-- [ ] **T-03 / crosswalk:** ampliar cobertura para além do subconjunto atual (mais serviços AWS/Azure/GCP e controles K8s) e revalidar IDs a cada *bump* de scanner.
-- [ ] **T-02:** manter cobertura de teste de contrato para os **12 adapters** e revisar *fixtures* a cada *bump* de versão de scanner.
-- [x] **S-01:** referências de scanner na `:full` convertidas para `@sha256:<digest>`/checksum verificado no build.
-- [x] **S-01:** atestação SLSA build-provenance + SBOM SPDX atestada (imagem e por-binário) verificadas no release.
-- [ ] **S-05:** definir cadência de *rebuild/republish* da `:full` e documentar a data do grype DB empacotado.
-- [ ] **S-02:** reforçar no README/CI a verificação *cosign*/SLSA e o *pin* do Action por `@<sha>`.
-- [x] **S-03:** segredos (`Match` do Trivy) redigidos antes de armazenar no `Finding`.
-- [ ] **O-01 / S-04:** considerar *warning* automático quando todos os scanners rodaram (`ran`) mas o total de findings é 0 em alvo não-trivial.
-- [ ] **L-02:** manter auditoria de licenças dos binários redistribuídos na `:full` (base: `THIRD_PARTY_NOTICES.md`).
-- [ ] **L-01:** documentar processo de contribuição/substituição de adapter para reduzir *bus factor*.
-- [ ] **T-04:** acompanhar implementação de identidade por-recurso para MISCONFIG.
-
----
-
-## 12. Reavaliação
-
-- **Gatilhos de reavaliação:** *bump* de versão de qualquer scanner; nova release de imagem/binário; mudança no esquema da OSV.dev; arquivamento/descontinuação de um scanner OSS; incidente de *supply chain*.
-- **Cadência sugerida:** revisão da matriz a cada release semver (`v[0-9]+.[0-9]+.[0-9]+`) e auditoria completa trimestral.
-- **Owner do documento:** mantenedor(es) do `quorum-sec-scan`.
+- [ ] **T-03 / crosswalk:** expand coverage beyond the current subset (more AWS/Azure/GCP services and K8s controls) and revalidate IDs on every scanner *bump*.
+- [ ] **T-02:** keep contract-test coverage for the **12 adapters** and review *fixtures* on every scanner version *bump*.
+- [x] **S-01:** scanner references in `:full` converted to `@sha256:<digest>`/verified checksum at build.
+- [x] **S-01:** SLSA build-provenance attestation + attested SPDX SBOM (image and per-binary) verified in the release.
+- [x] **S-01:** knowledge pack + crosswalk get their own SLSA build-provenance attestation each release.
+- [ ] **S-05:** define the `:full` *rebuild/republish* cadence and document the packaged grype DB date.
+- [ ] **S-02:** reinforce in the README/CI the *cosign*/SLSA verification (including the knowledge pack) and pinning the Action by `@<sha>`.
+- [x] **S-03:** secrets (Trivy's `Match`) redacted before storing in the `Finding`.
+- [x] **A-02/A-03:** remote egress gated on `--advice-allow-egress`, blocked by `--offline`; `--fix` refused by the remote provider; verify-the-fix on a temp copy, never auto-applies.
+- [ ] **O-01 / S-04:** consider an automatic *warning* when all scanners ran (`ran`) but the total finding count is 0 on a non-trivial target.
+- [ ] **L-02:** keep the license audit of the binaries redistributed in `:full` (basis: `THIRD_PARTY_NOTICES.md`).
+- [ ] **L-01:** document the adapter contribution/replacement process to reduce the *bus factor*.
+- [ ] **T-04:** track the implementation of per-resource identity for MISCONFIG.
 
 ---
 
-## Premissas
+## 13. Re-assessment
 
-- **Versão.** Documento alinhado à **v0.7.4** (revisão de 2026-07-04); severidades, mitigações e *status* refletem o código lido no momento da redação ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md), [`internal/orchestrator/orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go), [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter), [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full), [`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml), [`.github/workflows/release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml)).
-- **Escopo de produto.** O Quorum é **CLI/Docker only** (sem frontend web, banco relacional, API REST HTTP, autenticação/contas ou IA/LLM). Riscos correspondentes a esses componentes são **N/A** por decisão de arquitetura (ver [§9](#9-riscos-na-por-arquitetura)).
-- **Escalas P/I/severidade** são uma convenção deste documento (matriz 5×5, faixas de produto `P×I`), não um artefato presente no código. Os valores numéricos de P e I são **estimativas qualitativas** dos mantenedores, não medições.
-- **Caps de faixa.** Quando `P×I` excede 14, a severidade é "Crítica"; T-01 (15) é apresentado como Alta→limítrofe por já estar **mitigado em código** (degradação graciosa), refletindo o risco *residual*, não o bruto.
-- **Consenso e crosswalk.** O consenso está ativo em SCA **e** em MISCONFIG/IaC/K8s; os mapeamentos de `crosswalk/{aws,azure,gcp,k8s}.yaml` foram **derivados de saída real** de scanner (IDs AVD/CKV/UUID de KICS/C-#### reais), com cobertura ainda **parcial** (T-03). RBAC de K8s segue *single-engine* (kubescape RBAC exige contexto de cluster) — documentado.
-- **Owners** citados são **papéis/áreas** (Core, Adapters, Orchestrator, Crosswalk, Release/Distribuição, Docs, Manutenção/Comunidade, Legal), não pessoas nomeadas — o repositório não define um RACI formal.
-- **Dependência opcional de rede.** A resolução de aliases via OSV.dev é opcional; o scan conclui sem conectividade (`--offline` a desativa). Isso fundamenta o *status* "mitigado" de T-01.
-- **Cadeia de suprimentos como fronteira de confiança.** Binários de scanner embutidos na `:full` integram o *trust boundary* do usuário; na v0.7.4 a recomendação de *pin* por digest **está aplicada** (`@sha256`/checksum verificado no build — [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)), restando como residual a confiança nos *publishers* originais dos scanners (S-01) e a data do grype DB empacotado (S-05).
+- **Re-assessment triggers:** version *bump* of any scanner; new image/binary release; change in the OSV.dev schema; archival/discontinuation of an OSS scanner; supply-chain incident; change to the advisory layer (new advice provider, corpus re-pin, model default).
+- **Suggested cadence:** review the matrix on every semver release (`v[0-9]+.[0-9]+.[0-9]+`) and a full audit quarterly.
+- **Document owner:** maintainer(s) of `quorum-sec-scan`.
+
+---
+
+## Assumptions
+
+- **Version.** Document aligned to **v0.8.3** (revision of 2026-07-04); severities, mitigations and *status* reflect the code read at the time of writing ([`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md), [`internal/orchestrator/orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go), [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter), [`internal/advisor/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/advisor), [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full), [`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml), [`.github/workflows/release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml)).
+- **Product scope.** Quorum is **CLI/Docker only** (no web frontend, relational DB, HTTP REST API, or authentication/accounts). The **deterministic core has no AI**; an **opt-in advisory layer** (`--advice`, off by default, presentation-only) is the sole AI surface, and its risks are cataloged in [§9](#9-advisory-ai-layer-risks--opt-in-only). Risks corresponding to the absent components are **N/A** by architectural decision (see [§10](#10-na-risks-by-architecture)).
+- **P/I/severity scales** are a convention of this document (5×5 matrix, `P×I` product bands), not an artifact present in the code. The numeric P and I values are **qualitative estimates** by the maintainers, not measurements.
+- **Band caps.** When `P×I` exceeds 14, severity is "Critical"; T-01 (15) is presented as High→borderline because it is already **mitigated in code** (graceful degradation), reflecting the *residual* risk, not the raw one.
+- **Consensus and crosswalk.** Consensus is active in SCA **and** in MISCONFIG/IaC/K8s; the `crosswalk/{aws,azure,gcp,k8s}.yaml` mappings were **derived from real scanner output** (real AVD/CKV/KICS-UUID/C-#### IDs), with coverage still **partial** (T-03). K8s RBAC stays *single-engine* (kubescape RBAC requires cluster context) — documented.
+- **Advisory layer is opt-in and off by default.** Without `--advice`, output is byte-identical and no AI risk (§9) applies. When enabled, egress to a remote provider requires explicit consent (`--advice-allow-egress`) and is blocked by `--offline`; `--fix` only keeps a patch that passes a verify-the-fix re-scan and never auto-applies; only the normalized finding is ever sent — never source code.
+- **Owners** cited are **roles/areas** (Core, Adapters, Orchestrator, Crosswalk, Advisor, Release/Distribution, Docs, Maintenance/Community, Legal), not named people — the repository does not define a formal RACI.
+- **Optional network dependency.** Alias resolution via OSV.dev is optional; the scan completes without connectivity (`--offline` disables it). This underpins the "mitigated" *status* of T-01.
+- **Supply chain as trust boundary.** Scanner binaries embedded in `:full` are part of the user's *trust boundary*; in v0.8.3 the digest-pin recommendation **is applied** (`@sha256`/verified checksum at build — [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full)), and the knowledge pack + crosswalk are covered by a SLSA build-provenance attestation, leaving as residual the trust in the scanners' original *publishers* (S-01) and the packaged grype DB date (S-05).

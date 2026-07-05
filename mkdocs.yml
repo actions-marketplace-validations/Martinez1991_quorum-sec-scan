@@ -1,6 +1,6 @@
-site_name: Quorum — Documentação
+site_name: Quorum — Documentation
 site_description: >-
-  Documentação enterprise do Quorum (consensus security scanning), AS-IS na v0.7.4.
+  Enterprise documentation for Quorum (consensus security scanning), AS-IS at v0.8.3.
 site_author: Martinez1991
 repo_url: https://github.com/Martinez1991/quorum-sec-scan
 repo_name: Martinez1991/quorum-sec-scan
@@ -9,13 +9,12 @@ docs_dir: docs
 
 theme:
   name: material
-  language: pt-BR
+  language: en
   logo: assets/logo-white.svg
   favicon: assets/logo.svg
   icon:
     repo: fontawesome/brands/github
   features:
-    - navigation.instant
     - navigation.tracking
     - navigation.top
     - navigation.indexes
@@ -31,14 +30,60 @@ theme:
       accent: deep purple
       toggle:
         icon: material/weather-night
-        name: Mudar para modo escuro
+        name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
       primary: deep purple
       accent: deep purple
       toggle:
         icon: material/weather-sunny
-        name: Mudar para modo claro
+        name: Switch to light mode
+
+plugins:
+  - search
+  # Bilingual site: English is the default (files with no suffix, e.g. 04-arquitetura.md);
+  # Portuguese lives in *.pt.md siblings and is served under /pt/. A language switcher
+  # is injected into the Material header. nav labels are English; nav_translations maps
+  # them to Portuguese for the /pt/ build.
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: true
+      reconfigure_material: true
+      reconfigure_search: true
+      languages:
+        - locale: en
+          default: true
+          name: English
+          build: true
+        - locale: pt
+          name: Português (BR)
+          build: true
+          site_name: "Quorum — Documentação"
+          nav_translations:
+            Home: Início
+            Master index: Índice mestre
+            1. Overview: 1. Visão Geral
+            2. Functional Requirements: 2. Requisitos Funcionais
+            3. Non-Functional Requirements: 3. Requisitos Não Funcionais
+            4. Architecture: 4. Arquitetura
+            5. Data Modeling: 5. Modelagem de Dados
+            6. Interfaces (CLI) & Formats: 6. Interfaces (CLI) e Formatos
+            7. Persistence & Artifacts: 7. Persistência e Artefatos
+            8. Frontend / Terminal: 8. Frontend / Terminal
+            9. Backend: 9. Backend
+            10. Infrastructure: 10. Infraestrutura
+            11. DevOps: 11. DevOps
+            12. Security: 12. Segurança
+            13. AI: 13. IA
+            14. Observability: 14. Observabilidade
+            15. Testing: 15. Testes
+            16. Roadmap: 16. Roadmap
+            17. Backlog: 17. Backlog
+            18. Risks: 18. Riscos
+            19. Costs: 19. Custos
+            20. Improvements: 20. Melhorias
+            21. Proposal — AI advisory: 21. Proposta — IA consultiva
+            Checklists: Checklists
 
 markdown_extensions:
   - admonition
@@ -71,27 +116,27 @@ extra:
       link: https://github.com/Martinez1991/quorum-sec-scan
 
 nav:
-  - Início: README.md
-  - Índice mestre: 00-index.md
-  - 1. Visão Geral: 01-visao-geral.md
-  - 2. Requisitos Funcionais: 02-requisitos-funcionais.md
-  - 3. Requisitos Não Funcionais: 03-requisitos-nao-funcionais.md
-  - 4. Arquitetura: 04-arquitetura.md
-  - 5. Modelagem de Dados: 05-modelo-de-dados.md
-  - 6. Interfaces (CLI) e Formatos: 06-interfaces-cli-e-formatos.md
-  - 7. Persistência e Artefatos: 07-persistencia-e-artefatos.md
+  - Home: README.md
+  - Master index: 00-index.md
+  - 1. Overview: 01-visao-geral.md
+  - 2. Functional Requirements: 02-requisitos-funcionais.md
+  - 3. Non-Functional Requirements: 03-requisitos-nao-funcionais.md
+  - 4. Architecture: 04-arquitetura.md
+  - 5. Data Modeling: 05-modelo-de-dados.md
+  - 6. Interfaces (CLI) & Formats: 06-interfaces-cli-e-formatos.md
+  - 7. Persistence & Artifacts: 07-persistencia-e-artefatos.md
   - 8. Frontend / Terminal: 08-frontend.md
   - 9. Backend: 09-backend.md
-  - 10. Infraestrutura: 10-infraestrutura.md
+  - 10. Infrastructure: 10-infraestrutura.md
   - 11. DevOps: 11-devops.md
-  - 12. Segurança: 12-seguranca.md
-  - 13. IA: 13-ia.md
-  - 14. Observabilidade: 14-observabilidade.md
-  - 15. Testes: 15-testes.md
+  - 12. Security: 12-seguranca.md
+  - 13. AI: 13-ia.md
+  - 14. Observability: 14-observabilidade.md
+  - 15. Testing: 15-testes.md
   - 16. Roadmap: 16-roadmap.md
   - 17. Backlog: 17-backlog.md
-  - 18. Riscos: 18-riscos.md
-  - 19. Custos: 19-custos.md
-  - 20. Melhorias: 20-melhorias.md
-  - 21. Proposta — IA consultiva: 21-proposta-ia.md
+  - 18. Risks: 18-riscos.md
+  - 19. Costs: 19-custos.md
+  - 20. Improvements: 20-melhorias.md
+  - 21. Proposal — AI advisory: 21-proposta-ia.md
   - Checklists: 99-checklists.md

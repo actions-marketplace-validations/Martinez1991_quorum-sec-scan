@@ -1,736 +1,848 @@
-# Segurança
+# Security
 
-Esta seção é a análise de segurança completa do **Quorum** (`quorum-sec-scan`, v0.7.4),
-uma ferramenta **CLI/Docker** de *consensus security scanning*. O Quorum não escaneia
-artefatos diretamente: ele **orquestra um pool de 12 scanners OSS** (trivy, grype, checkov,
-kics, dockle, kubescape, polaris, kube-score, terrascan, tfsec, regula, conftest), faz
-**parse da saída não confiável** de cada um, **lê alvos arbitrários** (imagens, repositórios,
-manifests) e, opcionalmente, **consulta a OSV.dev** pela rede. Esse perfil — *uma ferramenta
-de segurança que executa outras ferramentas e ingere dados não confiáveis* — concentra o
-risco em quatro fronteiras: **shell-out**, **parsing**, **I/O de arquivos** e **rede/supply
-chain**.
+This section is the complete security analysis of **Quorum** (`quorum-sec-scan`, v0.8.3),
+a **CLI/Docker** *consensus security scanning* tool. Quorum does not scan artifacts
+directly: it **orchestrates a pool of 12 OSS scanners** (trivy, grype, checkov, kics,
+dockle, kubescape, polaris, kube-score, terrascan, tfsec, regula, conftest), **parses the
+untrusted output** of each one, **reads arbitrary targets** (images, repositories,
+manifests) and, optionally, **queries OSV.dev** over the network. This profile — *a
+security tool that runs other tools and ingests untrusted data* — concentrates the risk on
+four boundaries: **shell-out**, **parsing**, **file I/O** and **network/supply chain**.
 
-O documento modela as ameaças sobre essas fronteiras, mapeia o produto contra os
-principais frameworks (OWASP, MITRE, STRIDE, DREAD, LINDDUN, NIST, CIS, ISO 27001, PCI DSS,
-LGPD) e, para cada risco, apresenta Descrição, Impacto, Probabilidade, Severidade,
-Mitigação, Recomendação e Ferramentas sugeridas. Onde um framework não se aplica ao
-escopo CLI/Docker (MASVS, OWASP LLM Top 10, MITRE ATLAS), declara-se **N/A** com
-justificativa técnica.
+As of v0.8.3 there is one more, strictly **opt-in** surface: the **advisory layer**
+(`--advice`). It is **presentation-only** — it never touches `correlationKey`, `fingerprint`,
+the confidence score, aggregated severity, or the `fail-on` gate; without `--advice` the
+output is byte-identical. The deterministic core still has **no AI**. Its optional remote
+provider is the only path that can send data off-host, and it is **consent-gated**
+(`--advice-allow-egress`) and **blocked by `--offline`** — so it gets its own boundary below.
 
-Cross-links: [Arquitetura](04-arquitetura.md) · [Operação/CI](11-devops.md) ·
-[Supply Chain & Releases](10-infraestrutura.md) · `DESIGN.md` (§12 CLI & Docker, §14 Riscos).
+The document models the threats over these boundaries, maps the product against the main
+frameworks (OWASP, MITRE, STRIDE, DREAD, LINDDUN, NIST, CIS, ISO 27001, PCI DSS, LGPD) and,
+for each risk, presents Description, Impact, Likelihood, Severity, Mitigation, Recommendation
+and suggested Tools. Where a framework does not apply to the CLI/Docker scope (MASVS, MITRE
+ATLAS — and OWASP LLM Top 10, which applies **only when the opt-in AI layer is enabled**),
+this is declared **N/A** with technical justification.
 
-> **Nota de versão.** Este documento foi originalmente escrito na v0.2.3 e revisado para a
-> **v0.7.4** (revisão 2026-07-04). Entre as duas versões, o pool cresceu de 6 para 12
-> scanners, o consenso passou a valer também para MISCONFIG/IaC e K8S_POSTURE (via crosswalk
-> derivado de output real), e **a maioria dos gaps de hardening que este doc apontava foi
-> fechada** (target `-` recusado, `--output` normalizado + `0o600`, `id` OSV validado +
-> `PathEscape`, cache `0o600` + schemaVersion, redaction de segredos, caps de DoS, supply
-> chain com SLSA + SBOM atestados). O histórico é preservado no texto de cada risco.
+Cross-links: [Architecture](04-arquitetura.md) · [Operations/CI](11-devops.md) ·
+[Supply Chain & Releases](10-infraestrutura.md) · [AI](13-ia.md) · `DESIGN.md`
+(§12 CLI & Docker, §14 Risks).
+
+> **Version note.** This document was originally written for v0.2.3 and revised for
+> **v0.8.3** (revision 2026-07-04). Between those versions, the pool grew from 6 to 12
+> scanners, consensus was extended to MISCONFIG/IaC and K8S_POSTURE (via a crosswalk derived
+> from real output), **most of the hardening gaps this doc used to flag were closed** (target
+> `-` refused, `--output` normalized + `0o600`, OSV `id` validated + `PathEscape`, cache
+> `0o600` + schemaVersion, secret redaction, DoS caps, supply chain with attested SLSA + SBOM),
+> and an **opt-in advisory layer** (`--advice`, presentation-only, off by default) was added.
+> The history is preserved in the text of each risk.
 
 ---
 
-## 1. Modelo de fronteiras de confiança
+## 1. Trust-boundary model
 
-O Quorum é um processo Go que, a partir de entrada controlada pelo usuário/CI, dispara
-subprocessos e consome bytes que ele **não produziu**. Toda análise abaixo se ancora neste
-modelo.
+Quorum is a Go process that, starting from user/CI-controlled input, spawns subprocesses and
+consumes bytes it **did not produce**. All the analysis below is anchored to this model.
 
 ```mermaid
 flowchart LR
-  subgraph Untrusted["Entrada NÃO confiável"]
-    T[Alvo: imagem / repo / k8s]
-    OSVresp[Resposta OSV.dev]
-    SOUT[stdout/stderr dos scanners]
-    CACHE[(aliases.json em disco)]
-    BL[.quorumignore / crosswalk / policy Rego]
+  subgraph Untrusted["UNTRUSTED input"]
+    T[Target: image / repo / k8s]
+    OSVresp[OSV.dev response]
+    SOUT[scanner stdout/stderr]
+    CACHE[(aliases.json on disk)]
+    BL[.quorumignore / crosswalk / Rego policy]
   end
 
-  subgraph Quorum["Processo quorum (Go 1.26)"]
+  subgraph Quorum["quorum process (Go 1.26)"]
     SCAN[scan.go runScan + validateTargetRef + checkTargetSize]
     ORCH[orchestrator fan-out]
     ADP[adapter.runCmd exec.CommandContext + capWriter 512MiB]
-    PARSE[parsers JSON/SARIF dos adapters + redaction]
+    PARSE[JSON/SARIF adapter parsers + redaction]
     ALIAS[alias resolver + OSVClient]
+    ADV[advisory layer: enrich / rag / advisor -- opt-in, presentation-only]
     EMIT[emit -> WriteFile 0o600 / stdout]
   end
 
-  subgraph External["Subprocessos / rede"]
+  subgraph External["Subprocesses / network"]
     SCANNERS[12 scanners: trivy grype checkov kics dockle kubescape polaris kube-score terrascan tfsec regula conftest]
     OSV[(api.osv.dev)]
+    AIEP[(AI endpoint: local Ollama / remote API -- only under --advice-provider)]
   end
 
   T --> SCAN --> ORCH --> ADP --> SCANNERS
-  SCANNERS -- stdout não confiável --> PARSE --> ALIAS
+  SCANNERS -- untrusted stdout --> PARSE --> ALIAS
   ALIAS <--> CACHE
   ALIAS --> OSV
   OSV -- OSVresp --> ALIAS
   BL --> SCAN
+  PARSE --> ADV
+  ADV -. opt-in .-> AIEP
+  ADV --> EMIT
   PARSE --> EMIT
-  EMIT --> OUT[report.sarif/json/xml + arquivo de saída + métricas Prometheus]
+  EMIT --> OUT[report.sarif/json/xml + output file + Prometheus metrics]
 ```
 
-**Fronteiras de confiança (trust boundaries):**
+**Trust boundaries:**
 
-| # | Fronteira | Entrada não confiável | Onde no código |
-|---|-----------|------------------------|----------------|
-| B1 | Shell-out | `target.Ref`, nomes de scanner, flags, `QUORUM_<NAME>_ARGS` | `internal/adapter/adapter.go:runCmd` (`exec.CommandContext`) |
-| B2 | Parsing | stdout JSON/SARIF dos 12 scanners | `internal/adapter/*.go` (`json.Unmarshal`) |
-| B3 | I/O de arquivo | `--output`, `--cache`, `--baseline`, `--crosswalk`, `--metrics` | `cmd/quorum/scan.go:emit`, `internal/cache/store.go` |
-| B4 | Rede | resposta da OSV.dev | `internal/alias/osv.go` |
-| B5 | Supply chain | binários dos scanners, imagem base | `Dockerfile.full`, `action.yml`, `release.yml`, GHCR |
-| B6 | Recursos | tamanho do alvo (repo/imagem), tamanho do stdout | `cmd/quorum/scan.go:checkTargetSize`, `adapter.capWriter` |
-
----
-
-## 2. STRIDE por fronteira
-
-| Fronteira | Spoofing | Tampering | Repudiation | Info Disclosure | DoS | Elevation |
-|-----------|:--------:|:---------:|:-----------:|:---------------:|:---:|:---------:|
-| B1 Shell-out | — | — | — | — | ▲ | ▲ (injeção de comando) |
-| B2 Parsing | — | ▲ (saída forjada infla/oculta findings) | — | — | ▲ (JSON gigante — capado a 512 MiB) | — |
-| B3 I/O arquivo | — | ▲ (path traversal/overwrite) | — | ▲ (findings em local errado) | — | — |
-| B4 Rede OSV | ▲ (DNS/MITM) | ▲ (resposta forjada) | — | ▲ (vaza IDs consultados) | ▲ (latência — timeout 8s) | — |
-| B5 Supply chain | ▲ (imagem/binário falso) | ▲ (binário trojanizado) | — | — | — | ▲ |
-| B6 Recursos | — | — | — | — | ▲ (zip/img bomb — cap de alvo 20 GiB) | — |
-
-▲ = vetor relevante para o Quorum. Vazios indicam vetor não aplicável ao escopo CLI.
+| # | Boundary | Untrusted input | Where in the code |
+|---|----------|-----------------|-------------------|
+| B1 | Shell-out | `target.Ref`, scanner names, flags, `QUORUM_<NAME>_ARGS` | `internal/adapter/adapter.go:runCmd` (`exec.CommandContext`) |
+| B2 | Parsing | JSON/SARIF stdout of the 12 scanners | `internal/adapter/*.go` (`json.Unmarshal`) |
+| B3 | File I/O | `--output`, `--cache`, `--baseline`, `--crosswalk`, `--metrics`, `--advice-cache` | `cmd/quorum/scan.go:emit`, `internal/cache/store.go` |
+| B4 | Network | OSV.dev response | `internal/alias/osv.go` |
+| B5 | Supply chain | scanner binaries, base image, knowledge pack + crosswalk | `Dockerfile.full`, `action.yml`, `release.yml`, GHCR |
+| B6 | Resources | target size (repo/image), stdout size | `cmd/quorum/scan.go:checkTargetSize`, `adapter.capWriter` |
+| B7 | Advisory / AI (opt-in) | LLM output; egress of the normalized finding to a remote endpoint | `internal/advisor`, `internal/rag`, `internal/enrich` (only under `--advice`) |
 
 ---
 
-## 3. Matriz de risco (DREAD)
+## 2. STRIDE per boundary
 
-Escala DREAD por critério 1–10; **Score = média**; Severidade derivada:
-Crítico ≥ 8, Alto 6–7.9, Médio 4–5.9, Baixo < 4.
+| Boundary | Spoofing | Tampering | Repudiation | Info Disclosure | DoS | Elevation |
+|----------|:--------:|:---------:|:-----------:|:---------------:|:---:|:---------:|
+| B1 Shell-out | — | — | — | — | ▲ | ▲ (command injection) |
+| B2 Parsing | — | ▲ (forged output inflates/hides findings) | — | — | ▲ (giant JSON — capped at 512 MiB) | — |
+| B3 File I/O | — | ▲ (path traversal/overwrite) | — | ▲ (findings in wrong location) | — | — |
+| B4 OSV network | ▲ (DNS/MITM) | ▲ (forged response) | — | ▲ (leaks queried IDs) | ▲ (latency — 8s timeout) | — |
+| B5 Supply chain | ▲ (fake image/binary) | ▲ (trojanized binary/pack) | — | — | — | ▲ |
+| B6 Resources | — | — | — | — | ▲ (zip/img bomb — 20 GiB target cap) | — |
+| B7 Advisory/AI (opt-in) | ▲ (rogue AI endpoint) | ▲ (forged recommendation) | — | ▲ (remote provider egress of the finding) | — | — |
 
-| ID | Risco | Damage | Reprod. | Exploit. | Affected | Discover. | **Score** | **Sev** | Estado |
-|----|-------|:------:|:-------:|:--------:|:--------:|:---------:|:---------:|:-------:|--------|
-| R1 | Injeção de comando via `target`/flags | 9 | 3 | 3 | 6 | 4 | **5.0** | Médio | ✅ Mitigado (argv sem shell + recusa target `-`) |
-| R2 | Parse de saída maliciosa do scanner | 6 | 7 | 5 | 7 | 5 | **6.0** | Alto | Parcial (cap de bytes + redaction; sanitização SARIF pendente) |
-| R3 | Path traversal / overwrite via `--output` | 7 | 8 | 7 | 5 | 6 | **6.6** | Alto | ✅ Mitigado (`Clean` + `0o600`) |
-| R4 | Supply chain (binários dos scanners, tag mutável) | 9 | 5 | 5 | 8 | 4 | **6.2** | Alto | ✅ Mitigado em grande parte (SLSA + SBOM atestados + pin/checksum) |
-| R5 | DoS por alvo gigante / zip bomb / img bomb | 6 | 6 | 5 | 6 | 6 | **5.8** | Médio | ✅ Mitigado (cap de alvo 20 GiB + cap de stdout 512 MiB + timeout) |
-| R6 | SSRF / exfiltração de IDs via OSV | 5 | 4 | 3 | 5 | 5 | **4.4** | Médio | ✅ Mitigado (validação + `PathEscape` do id; resta vazamento de metadados) |
-| R7 | Cache poisoning (`aliases.json`) | 5 | 6 | 5 | 5 | 4 | **5.0** | Médio | ✅ Mitigado (`0o600` + schemaVersion; assinatura ainda ausente) |
-| R8 | Exposição de findings (relatório sensível) | 6 | 5 | 4 | 6 | 5 | **5.2** | Médio | ✅ Mitigado (`0o600` + redaction de segredos; classificação do artefato é operacional) |
-| R9 | Crosswalk/baseline adulterado (false merge/suppress) | 7 | 5 | 4 | 5 | 4 | **5.0** | Médio | Parcial |
-| R10 | RCE no parser/dep do scanner trojanizado | 9 | 3 | 3 | 7 | 3 | **5.0** | Médio | Parcial (mitigado por pin/checksum + SLSA) |
-
-> **Princípio de produto que reduz risco de classe:** *"false split > false merge"* —
-> na dúvida, o Quorum **não** funde findings. Isso limita o dano de R2/R9 (uma saída
-> forjada tende a gerar findings extras, não a esconder findings reais). O consenso de
-> MISCONFIG/IaC e K8S_POSTURE via crosswalk foi **derivado de output real** justamente para
-> manter `false split > false merge` (o crosswalk cobre AVD para AWS/Azure/GCP e os controles
-> `C-####` do kubescape para Kubernetes; `tfsec` autocorrelaciona com `trivy` por emitir AVD
-> nativo; RBAC segue single-engine por exigir contexto de cluster).
+▲ = vector relevant to Quorum. Blanks indicate a vector not applicable to the CLI scope.
+Row B7 is inert unless `--advice` is set; the presentation-only design keeps it off the
+correlation/confidence path.
 
 ---
 
-## 4. Riscos detalhados
+## 3. Risk matrix (DREAD)
 
-### R1 — Injeção de comando via `target` / flags (B1)
+DREAD scale per criterion 1–10; **Score = mean**; Severity derived:
+Critical ≥ 8, High 6–7.9, Medium 4–5.9, Low < 4.
 
-- **Descrição.** O `runCmd` executa cada scanner com
-  `exec.CommandContext(ctx, bin, args...)` em `internal/adapter/adapter.go`. Os argumentos
-  (incluindo `target.Ref`) são passados como **slice de argv**, **sem shell intermediário**
-  (`/bin/sh -c`). Não há interpolação de string em comando, então metacaracteres de shell
-  (`;`, `|`, `$()`, backticks) num alvo do tipo `repo; rm -rf /` são tratados como um
-  literal de caminho, não como comando.
-- **Impacto.** Execução arbitrária de comando no contexto do processo Quorum (e, em
-  Docker, dentro do container `:full`).
-- **Probabilidade.** Baixa — exige uma regressão que reintroduza `sh -c` ou um scanner que
-  ele próprio interprete o alvo como shell.
-- **Severidade.** Médio (alto impacto, baixa probabilidade no estado atual).
-- **Mitigação (presente).** `exec.CommandContext` com argv; nenhum `sh -c` no código; o tipo
-  de alvo é resolvido por `resolveTargetType` e o ref é sempre posicional.
-- **Mitigação (presente) — *argument injection*.** ✅ **Resolvido.** Um alvo iniciando com `-`
-  (ex.: `--config=/etc/...`) poderia ser interpretado como **flag** pelo scanner. `runScan`
-  valida `target` no boundary da CLI via `validateTargetRef` (`cmd/quorum/scan.go`) e
-  **recusa qualquer ref iniciando com `-`** (mensagem sugere `./-name` para um path literal),
-  de modo que nenhum adapter recebe um ref com hífen-líder. Optou-se por essa validação
-  universal em vez de inserir `--` por scanner (que quebraria scanners sem suporte a `--`).
-- **Nota — passthrough de args.** `QUORUM_<NAME>_ARGS` (via `extraArgs`/`splitArgs`) injeta
-  args extras num scanner (ex.: `QUORUM_CHECKOV_ARGS="--bc-api-key <key>"` para destravar
-  políticas Prisma/Bridgecrew). Isso é **controlado pelo operador** (quem roda o
-  container/CLI), mesmo nível de confiança das próprias flags — não é uma entrada não
-  confiável de terceiros. `conftest` avalia **seu** Rego de `./policy` (ou via
+| ID | Risk | Damage | Reprod. | Exploit. | Affected | Discover. | **Score** | **Sev** | State |
+|----|------|:------:|:-------:|:--------:|:--------:|:---------:|:---------:|:-------:|-------|
+| R1 | Command injection via `target`/flags | 9 | 3 | 3 | 6 | 4 | **5.0** | Medium | ✅ Mitigated (argv, no shell + target `-` refused) |
+| R2 | Parsing malicious scanner output | 6 | 7 | 5 | 7 | 5 | **6.0** | High | Partial (byte cap + redaction; SARIF sanitization pending) |
+| R3 | Path traversal / overwrite via `--output` | 7 | 8 | 7 | 5 | 6 | **6.6** | High | ✅ Mitigated (`Clean` + `0o600`) |
+| R4 | Supply chain (scanner binaries, mutable tag) | 9 | 5 | 5 | 8 | 4 | **6.2** | High | ✅ Mostly mitigated (attested SLSA + SBOM + pin/checksum) |
+| R5 | DoS via giant target / zip bomb / img bomb | 6 | 6 | 5 | 6 | 6 | **5.8** | Medium | ✅ Mitigated (20 GiB target cap + 512 MiB stdout cap + timeout) |
+| R6 | SSRF / ID exfiltration via OSV | 5 | 4 | 3 | 5 | 5 | **4.4** | Medium | ✅ Mitigated (`id` validation + `PathEscape`; metadata leak remains) |
+| R7 | Cache poisoning (`aliases.json`) | 5 | 6 | 5 | 5 | 4 | **5.0** | Medium | ✅ Mitigated (`0o600` + schemaVersion; signing still absent) |
+| R8 | Findings exposure (sensitive report) | 6 | 5 | 4 | 6 | 5 | **5.2** | Medium | ✅ Mitigated (`0o600` + secret redaction; artifact classification is operational) |
+| R9 | Tampered crosswalk/baseline (false merge/suppress) | 7 | 5 | 4 | 5 | 4 | **5.0** | Medium | Partial |
+| R10 | RCE in a trojanized scanner parser/dep | 9 | 3 | 3 | 7 | 3 | **5.0** | Medium | Partial (mitigated by pin/checksum + SLSA) |
+| R11 | Advisory-layer egress / AI output handling (opt-in) | 5 | 4 | 3 | 4 | 3 | **3.8** | Low | ✅ Mitigated by design (off by default; egress consent-gated + `--offline`-blocked; presentation-only) |
+
+> **Product principle that reduces class risk:** *"false split > false merge"* — when in
+> doubt, Quorum does **not** merge findings. That limits the damage of R2/R9 (a forged output
+> tends to produce extra findings, not hide real ones). Consensus for MISCONFIG/IaC and
+> K8S_POSTURE via crosswalk was **derived from real output** precisely to keep
+> `false split > false merge` (the crosswalk covers AVD for AWS/Azure/GCP and the `C-####`
+> kubescape controls for Kubernetes; `tfsec` auto-correlates with `trivy` by emitting native
+> AVD; RBAC stays single-engine because it needs cluster context).
+
+---
+
+## 4. Detailed risks
+
+### R1 — Command injection via `target` / flags (B1)
+
+- **Description.** `runCmd` executes each scanner with
+  `exec.CommandContext(ctx, bin, args...)` in `internal/adapter/adapter.go`. The arguments
+  (including `target.Ref`) are passed as an **argv slice**, **with no intermediate shell**
+  (`/bin/sh -c`). There is no string interpolation in the command, so shell metacharacters
+  (`;`, `|`, `$()`, backticks) in a target such as `repo; rm -rf /` are treated as a literal
+  path, not as a command.
+- **Impact.** Arbitrary command execution in the Quorum process context (and, under Docker,
+  inside the `:full` container).
+- **Likelihood.** Low — requires a regression that reintroduces `sh -c`, or a scanner that
+  itself interprets the target as shell.
+- **Severity.** Medium (high impact, low likelihood in the current state).
+- **Mitigation (present).** `exec.CommandContext` with argv; no `sh -c` anywhere in the code;
+  the target type is resolved by `resolveTargetType` and the ref is always positional.
+- **Mitigation (present) — *argument injection*.** ✅ **Resolved.** A target starting with `-`
+  (e.g. `--config=/etc/...`) could be interpreted as a **flag** by the scanner. `runScan`
+  validates `target` at the CLI boundary via `validateTargetRef` (`cmd/quorum/scan.go`) and
+  **refuses any ref starting with `-`** (the message suggests `./-name` for a literal path),
+  so no adapter ever receives a leading-hyphen ref. This universal validation was chosen over
+  injecting a per-scanner `--` (which would break scanners without `--` support).
+- **Note — args passthrough.** `QUORUM_<NAME>_ARGS` (via `extraArgs`/`splitArgs`) injects
+  extra args into a scanner (e.g. `QUORUM_CHECKOV_ARGS="--bc-api-key <key>"` to unlock
+  Prisma/Bridgecrew policies). This is **operator-controlled** (whoever runs the
+  container/CLI), at the same trust level as the flags themselves — not untrusted third-party
+  input. `conftest` evaluates **your** Rego from `./policy` (or via
   `QUORUM_CONFTEST_ARGS="--policy <dir>"`).
-- **Recomendação.**
-  - [x] ~~Validar/normalizar `target.Ref` (rejeitar refs que comecem com `-`)~~ — feito.
-  - [ ] (Opcional) Validar formato de referência de imagem e existência de path para repo.
-  - [ ] Teste de regressão garantindo que nenhum adapter use `sh -c`.
-- **Ferramentas.** `gosec` (G204), `semgrep` regra `go.lang.security.audit.dangerous-exec`,
+- **Recommendation.**
+  - [x] ~~Validate/normalize `target.Ref` (reject refs starting with `-`)~~ — done.
+  - [ ] (Optional) Validate image reference format and path existence for repos.
+  - [ ] Regression test ensuring no adapter uses `sh -c`.
+- **Tools.** `gosec` (G204), `semgrep` rule `go.lang.security.audit.dangerous-exec`,
   `golangci-lint`.
 
-### R2 — Parsing de saída maliciosa do scanner (B2)
+### R2 — Parsing malicious scanner output (B2)
 
-- **Descrição.** Cada um dos 12 adapters faz `json.Unmarshal` do stdout do scanner
-  (ex.: `trivy.parse`, `grype.parse`, `conftest.parse`). Um scanner comprometido ou um alvo
-  que induza o scanner a emitir saída adversária pode (a) inflar findings, (b) injetar
-  conteúdo em campos como `Title`/`Description` que depois vão para o SARIF, ou (c) emitir
-  JSON enorme.
-- **Impacto.** Relatório poluído; potencial XSS/HTML injection se o SARIF for renderizado em
-  uma UI de terceiros (GitHub code scanning, etc.); consumo de memória.
-- **Probabilidade.** Média — depende de comprometer um scanner ou alvo hostil.
-- **Severidade.** Alto.
-- **Mitigação (presente).** Parsing estruturado por structs Go (campos desconhecidos
-  ignorados), não `eval`; `runCmd` só trata exit≠0 como erro quando stdout está vazio
-  (convenção "findings-found"), evitando que um exit code seja confundido com sucesso;
-  princípio *false split > false merge* limita ocultação.
-- **Mitigação (presente) — DoS de memória.** ✅ **`runCmd` capa o stdout** via `capWriter`
-  em **512 MiB** (`defaultMaxOutputBytes`, ajustável por `QUORUM_MAX_OUTPUT_BYTES`). Ao
-  ultrapassar o cap, o processo aborta com erro claro em vez de sofrer OOM — o `capWriter`
-  continua drenando o pipe (retorna `len(p)`) para não travar o filho, e a truncagem é
-  detectada após a execução.
-- **Mitigação (presente) — segredos.** ✅ Campos que carregam trechos próximos a segredos são
-  **redigidos**: `trivy.parse` só armazena o `Match` de um secret finding após passar por
-  `redactSecretText` (mantém contexto localizador, mas só os 4 primeiros chars de cada token
-  longo sobrevivem — ver R8).
-- **Gaps remanescentes.** Sem sanitização/escape explícito de campos textuais genéricos
-  (`Title`/`Description`/`Location`) antes de emitir SARIF para UIs de terceiros; sem
-  validação de schema da saída.
-- **Recomendação.**
-  - [x] ~~`io.LimitReader`/cap de bytes no stdout do scanner (DoS de memória)~~ — feito
+- **Description.** Each of the 12 adapters runs `json.Unmarshal` on the scanner's stdout
+  (e.g. `trivy.parse`, `grype.parse`, `conftest.parse`). A compromised scanner, or a target
+  that induces the scanner to emit adversarial output, can (a) inflate findings, (b) inject
+  content into fields such as `Title`/`Description` that later flow into SARIF, or (c) emit
+  huge JSON.
+- **Impact.** Polluted report; potential XSS/HTML injection if the SARIF is rendered in a
+  third-party UI (GitHub code scanning, etc.); memory consumption.
+- **Likelihood.** Medium — depends on compromising a scanner or a hostile target.
+- **Severity.** High.
+- **Mitigation (present).** Structured parsing into Go structs (unknown fields ignored), not
+  `eval`; `runCmd` only treats exit≠0 as an error when stdout is empty (the "findings-found"
+  convention), avoiding an exit code being mistaken for success; the *false split > false
+  merge* principle limits hiding.
+- **Mitigation (present) — memory DoS.** ✅ **`runCmd` caps stdout** via `capWriter` at
+  **512 MiB** (`defaultMaxOutputBytes`, tunable via `QUORUM_MAX_OUTPUT_BYTES`). On exceeding
+  the cap the process aborts with a clear error instead of OOMing — `capWriter` keeps draining
+  the pipe (returns `len(p)`) so the child does not stall, and truncation is detected after
+  the run.
+- **Mitigation (present) — secrets.** ✅ Fields carrying text near secrets are **redacted**:
+  `trivy.parse` only stores a secret finding's `Match` after passing it through
+  `redactSecretText` (keeps locating context, but only the first 4 chars of each long token
+  survive — see R8).
+- **Remaining gaps.** No explicit sanitization/escaping of generic textual fields
+  (`Title`/`Description`/`Location`) before emitting SARIF for third-party UIs; no schema
+  validation of the output.
+- **Recommendation.**
+  - [x] ~~`io.LimitReader`/byte cap on scanner stdout (memory DoS)~~ — done
         (`capWriter`, 512 MiB).
-  - [ ] Sanitizar/escapar `Title`/`Description`/`Location` na camada `report`.
-  - [ ] Manter os *contract tests* por adapter (`internal/adapter/testdata`, `realdata_test.go`)
-        e adicionar fixtures adversárias (campos gigantes, unicode de controle, JSON malformado).
-- **Ferramentas.** `go-fuzz`/native fuzzing nos parsers, `semgrep`, SARIF validators.
+  - [ ] Sanitize/escape `Title`/`Description`/`Location` in the `report` layer.
+  - [ ] Keep the per-adapter *contract tests* (`internal/adapter/testdata`, `realdata_test.go`)
+        and add adversarial fixtures (giant fields, control unicode, malformed JSON).
+- **Tools.** `go-fuzz`/native fuzzing on the parsers, `semgrep`, SARIF validators.
 
 ### R3 — Path traversal / overwrite via `--output` (B3)
 
-- ✅ **Mitigado.**
-- **Descrição.** Até a v0.2.3, em `cmd/quorum/scan.go:emit`, o caminho de `--output` era usado
-  diretamente (`os.WriteFile(output, ..., 0o644)`) sem normalização, e legível por outros
-  usuários do host.
-- **Impacto.** Em CI, um `--output` controlado por entrada (ex.: derivado de nome de
-  branch/PR) podia sobrescrever arquivos graváveis pelo runner e expor findings (perm `0644`).
-- **Probabilidade.** Média (em pipelines que montam `--output` a partir de variáveis).
-- **Severidade.** Alto.
-- **Mitigação (presente).** `emit` aplica `filepath.Clean(output)` (colapsa `./` e `../`),
-  cria o diretório pai (`0o755`) e grava o relatório com perm **`0o600`** (não mais
-  world-readable). O arquivo de métricas Prometheus (`--metrics`) segue o mesmo `Clean`, mas
-  grava `0o644` por conter apenas **contagens não sensíveis** destinadas a *scrape*.
-- **Recomendação.**
-  - [x] ~~Normalizar `--output` com `filepath.Clean`~~ — feito.
-  - [x] ~~Reduzir a permissão do relatório~~ — feito: `0o600`.
-  - [ ] (Opcional) Confinar a saída a um `--output-dir`/CWD quando vier de entrada não confiável.
-  - [ ] (Opcional) `O_EXCL`/escrita atômica quando não for sobrescrita intencional.
-- **Ferramentas.** `gosec` (G304 file path provided as taint), `semgrep`.
+- ✅ **Mitigated.**
+- **Description.** Until v0.2.3, in `cmd/quorum/scan.go:emit`, the `--output` path was used
+  directly (`os.WriteFile(output, ..., 0o644)`) without normalization, and readable by other
+  host users.
+- **Impact.** In CI, an input-controlled `--output` (e.g. derived from a branch/PR name) could
+  overwrite files writable by the runner and expose findings (perm `0644`).
+- **Likelihood.** Medium (in pipelines that build `--output` from variables).
+- **Severity.** High.
+- **Mitigation (present).** `emit` applies `filepath.Clean(output)` (collapses `./` and `../`),
+  creates the parent directory (`0o755`) and writes the report with perm **`0o600`** (no
+  longer world-readable). The Prometheus metrics file (`--metrics`) follows the same `Clean`
+  but writes `0o644` because it holds only **non-sensitive counts** meant for scraping.
+- **Recommendation.**
+  - [x] ~~Normalize `--output` with `filepath.Clean`~~ — done.
+  - [x] ~~Reduce the report's permission~~ — done: `0o600`.
+  - [ ] (Optional) Confine output to an `--output-dir`/CWD when it comes from untrusted input.
+  - [ ] (Optional) `O_EXCL`/atomic write when not an intentional overwrite.
+- **Tools.** `gosec` (G304 file path provided as taint), `semgrep`.
 
-### R4 — Supply chain dos scanners e imagem (B5)
+### R4 — Scanner and image supply chain (B5)
 
-- ✅ **Mitigado em grande parte** (endurecido em `release.yml`, `Dockerfile.full` e
+- ✅ **Mostly mitigated** (hardened in `release.yml`, `Dockerfile.full` and
   `.goreleaser.yaml`).
-- **Descrição.** O `Dockerfile.full` combina três níveis de confiança para os 12 scanners:
-  - **Pinado por digest (imagem base):** `aquasec/trivy@sha256:…`, `checkmarx/kics@sha256:…`;
-    bases `golang:1.26-alpine@sha256:…` e `alpine:3.20@sha256:…` também pinadas.
-  - **Checksum-verificado (SHA256):** Dockle, Kubescape (`KUBESCAPE_SHA256` pinado, **sem**
-    fallback `curl | bash`), Polaris, kube-score, tfsec, Terrascan, Regula e Conftest — cada
-    um baixa o artefato + `checksums.txt` e roda `sha256sum -c`.
-  - **`install.sh` da Anchore (resíduo):** Grype e Syft via `raw.githubusercontent.com/.../main/install.sh`.
-    O instalador valida o checksum interno do binário, mas o **script em si** vem de branch
-    móvel (`main`). Checkov via `pip install "checkov==<versão>"` **sem `--require-hashes`**.
-- **Impacto.** Binário trojanizado executado dentro do trust boundary → RCE, exfiltração.
-- **Probabilidade.** Baixa–Média (reduzida pelo pin/checksum majoritário).
-- **Severidade.** Alto (impacto), mas probabilidade contida.
-- **Mitigação (presente).**
-  - Imagem `:full` (linux/amd64) e `:slim` (amd64+arm64) publicadas no GHCR, **assinadas
-    keyless com cosign (OIDC)** com **retry** contra flutuação de Fulcio/Rekor.
-  - **Atestação SLSA build-provenance** (`actions/attest-build-provenance`) da imagem e,
-    para os binários nativos, sobre `dist/checksums.txt` do GoReleaser — **re-verificada no
-    próprio release** (`gh attestation verify`, com retry).
-  - **SBOM SPDX atestada** (`actions/attest-sbom`, via syft) para a imagem, **além** do
-    `sbom: true` do BuildKit; SBOMs por binário via GoReleaser/syft.
-  - Grype DB **pré-cacheado** na imagem com `GRYPE_DB_VALIDATE_AGE=false` (a 1ª scan roda
-    offline; o DB embalado **não expira**).
-  - O **GitHub Action composite** (`action.yml`) faz `cosign verify` da imagem `:full`
-    **antes** de executá-la (`verify: true` por padrão, via identity-regexp do
-    `release.yml`); auto-monta `/var/run/docker.sock` em `type: image` (evita falso-zero ao
-    escanear imagem local); expõe inputs `*-args` e `docker-socket`; a tag móvel `v0` (para
-    pin do action) é **avançada automaticamente** por `tag-major.yml` a cada release semver.
-  - `THIRD_PARTY_NOTICES.md` documenta as dependências de terceiros.
-- **Gaps remanescentes.** Grype/Syft ainda via `install.sh` de branch móvel; Checkov via
-  `pip install` sem `--require-hashes`; o `cosign` instalado pelo `action.yml` usa
-  `releases/latest/download` (mutável).
-- **Recomendação.**
-  - [x] ~~Pin por digest/checksum dos scanners baixados~~ — feito para 10 dos 12 (resta
-        grype/syft via `install.sh` e checkov via pip).
-  - [x] ~~Publicar SBOM da imagem `:full` e verificá-la no release~~ — feito (SPDX atestada).
-  - [x] ~~Verificar a atestação SLSA~~ — feito no release; **replicar no consumidor**
+- **Description.** `Dockerfile.full` combines three trust levels for the 12 scanners:
+  - **Digest-pinned (base image):** `aquasec/trivy@sha256:…`, `checkmarx/kics@sha256:…`;
+    the `golang:1.26-alpine@sha256:…` and `alpine:3.20@sha256:…` bases are pinned too.
+  - **Checksum-verified (SHA256):** Dockle, Kubescape (`KUBESCAPE_SHA256` pinned, **no**
+    `curl | bash` fallback), Polaris, kube-score, tfsec, Terrascan, Regula and Conftest — each
+    downloads the artifact + `checksums.txt` and runs `sha256sum -c`.
+  - **Anchore `install.sh` (residual):** Grype and Syft via `raw.githubusercontent.com/.../main/install.sh`.
+    The installer validates the binary's internal checksum, but the **script itself** comes
+    from a moving branch (`main`). Checkov via `pip install "checkov==<version>"` **without
+    `--require-hashes`**.
+- **Impact.** A trojanized binary running inside the trust boundary → RCE, exfiltration.
+- **Likelihood.** Low–Medium (reduced by the majority pin/checksum).
+- **Severity.** High (impact), but likelihood contained.
+- **Mitigation (present).**
+  - `:full` image (linux/amd64) and `:slim` (amd64+arm64) published on GHCR, **keyless-signed
+    with cosign (OIDC)** with **retry** against Fulcio/Rekor flakiness.
+  - **SLSA build-provenance attestation** (`actions/attest-build-provenance`) of the image
+    and, for the native binaries, over the GoReleaser `dist/checksums.txt` — **re-verified in
+    the release itself** (`gh attestation verify`, with retry).
+  - **Attested SPDX SBOM** (`actions/attest-sbom`, via syft) for the image, **on top of**
+    BuildKit's `sbom: true`; per-binary SBOMs via GoReleaser/syft.
+  - **Attested advisory knowledge pack.** The advisory data — remediation templates and the
+    digest-pinned OWASP corpus (`knowledge/*.yaml`, `knowledge/owasp/corpus.yaml`) plus the
+    crosswalk — now gets its **own SLSA build-provenance attestation each release**
+    (`release.yml` `knowledge` job, over a sorted `knowledge.sha256` manifest). It ships
+    inside the images but is also a standalone data artifact a consumer can verify with
+    `gh attestation verify knowledge/owasp/corpus.yaml`.
+  - Grype DB **pre-cached** in the image with `GRYPE_DB_VALIDATE_AGE=false` (the 1st scan runs
+    offline; the bundled DB **does not expire**).
+  - The **composite GitHub Action** (`action.yml`) runs `cosign verify` on the `:full` image
+    **before** executing it (`verify: true` by default, via the `release.yml` identity-regexp);
+    auto-mounts `/var/run/docker.sock` for `type: image` (avoids a false-zero when scanning a
+    local image); exposes `*-args` and `docker-socket` inputs; the moving `v0` tag (for action
+    pinning) is **advanced automatically** by `tag-major.yml` on every semver release.
+  - `THIRD_PARTY_NOTICES.md` documents third-party dependencies.
+- **Remaining gaps.** Grype/Syft still via a moving-branch `install.sh`; Checkov via
+  `pip install` without `--require-hashes`; the `cosign` installed by `action.yml` uses
+  `releases/latest/download` (mutable).
+- **Recommendation.**
+  - [x] ~~Pin downloaded scanners by digest/checksum~~ — done for 10 of 12 (grype/syft via
+        `install.sh` and checkov via pip remain).
+  - [x] ~~Publish and verify the `:full` image SBOM in the release~~ — done (attested SPDX).
+  - [x] ~~Attest the advisory knowledge pack~~ — done (`knowledge` job).
+  - [x] ~~Verify the SLSA attestation~~ — done at release; **replicate on the consumer**
         (`gh attestation verify` / `cosign verify-attestation`).
-  - [ ] Fixar o `install.sh` da Anchore por commit SHA; `pip install --require-hashes` para o Checkov.
-  - [ ] Pinar a versão do `cosign` instalada no `action.yml`.
-- **Ferramentas.** cosign, `slsa-verifier`/`gh attestation verify`, syft (SBOM),
-  trivy/grype na própria imagem, `pip-audit`, Dependabot/Renovate com pin por digest.
+  - [ ] Pin the Anchore `install.sh` by commit SHA; `pip install --require-hashes` for Checkov.
+  - [ ] Pin the `cosign` version installed in `action.yml`.
+- **Tools.** cosign, `slsa-verifier`/`gh attestation verify`, syft (SBOM),
+  trivy/grype on the image itself, `pip-audit`, Dependabot/Renovate with digest pinning.
 
-### R5 — DoS por alvo gigante, zip bomb, image bomb (B6)
+### R5 — DoS via giant target, zip bomb, image bomb (B6)
 
-- ✅ **Mitigado.**
-- **Descrição.** O Quorum lê alvos arbitrários e delega a leitura aos scanners. Um repo
-  gigante, uma imagem com camadas infladas ou um arquivo compactado malicioso (zip bomb)
-  pode exaurir CPU/memória/disco do runner.
-- **Impacto.** Travamento do pipeline; custo de runner; OOM.
-- **Probabilidade.** Média.
-- **Severidade.** Médio.
-- **Mitigação (presente).**
-  - **Cap de tamanho de alvo:** `checkTargetSize` (`cmd/quorum/scan.go`) aborta cedo se um
-    alvo de filesystem (repo/k8s) exceder **20 GiB** (`defaultMaxTargetBytes`, ajustável/
-    desabilitável por `QUORUM_MAX_TARGET_BYTES`); o `WalkDir` para assim que o cap é cruzado,
-    então repos normais pagam só uma passada leve de `stat`. Alvos de imagem (sem árvore
-    local) são pulados.
-  - **Cap de stdout:** `capWriter` limita a saída de cada scanner a **512 MiB** (ver R2).
-  - **Timeout por scanner** (`--timeout`, default 5m; `PerScannerTime` no orchestrator) com
-    fan-out paralelo isolando cada scanner; **probe de versão** que distingue timeout /
-    killed(OOM) / não-instalado e gera mensagem acionável (*"likely out of memory; raise the
-    container's memory limit"*); status por scanner (`ran|skipped|unavailable|error|timeout`)
-    deixa o DoS visível em vez de mascarar como "0 findings". Princípio *"0 findings is not
-    proof of safety"*.
-- **Gaps remanescentes.** O cap de alvo é por **tamanho total on-disk**, não por
-  **profundidade de descompressão** (uma zip bomb pequena no disco pode inflar dentro do
-  scanner); o Quorum não impõe `ulimit`/cgroup próprio (delega ao runtime do container).
-- **Recomendação.**
-  - [x] ~~Cap de bytes no stdout e limite de tamanho de alvo~~ — feito (512 MiB / 20 GiB).
-  - [ ] Documentar/recomendar limites de memória e `--timeout` em CI.
-  - [ ] Rodar a imagem com `--memory`/`--pids-limit`/`--read-only` e `tmpfs` para `/tmp`.
-- **Ferramentas.** limites de cgroup do Docker/K8s, `timeout(1)`, monitor de runner.
+- ✅ **Mitigated.**
+- **Description.** Quorum reads arbitrary targets and delegates reading to the scanners. A
+  giant repo, an image with inflated layers, or a malicious compressed file (zip bomb) can
+  exhaust the runner's CPU/memory/disk.
+- **Impact.** Pipeline hang; runner cost; OOM.
+- **Likelihood.** Medium.
+- **Severity.** Medium.
+- **Mitigation (present).**
+  - **Target size cap:** `checkTargetSize` (`cmd/quorum/scan.go`) aborts early if a filesystem
+    target (repo/k8s) exceeds **20 GiB** (`defaultMaxTargetBytes`, tunable/disable-able via
+    `QUORUM_MAX_TARGET_BYTES`); the `WalkDir` stops as soon as the cap is crossed, so normal
+    repos only pay a light `stat` pass. Image targets (no local tree) are skipped.
+  - **Stdout cap:** `capWriter` limits each scanner's output to **512 MiB** (see R2).
+  - **Per-scanner timeout** (`--timeout`, default 5m; `PerScannerTime` in the orchestrator)
+    with parallel fan-out isolating each scanner; a **version probe** that distinguishes
+    timeout / killed(OOM) / not-installed and produces an actionable message (*"likely out of
+    memory; raise the container's memory limit"*); per-scanner status
+    (`ran|skipped|unavailable|error|timeout`) makes the DoS visible instead of masking it as
+    "0 findings". Principle *"0 findings is not proof of safety"*.
+- **Remaining gaps.** The target cap is by **total on-disk size**, not by **decompression
+  depth** (a small on-disk zip bomb can inflate inside the scanner); Quorum imposes no
+  `ulimit`/cgroup of its own (it delegates to the container runtime).
+- **Recommendation.**
+  - [x] ~~Byte cap on stdout and target size limit~~ — done (512 MiB / 20 GiB).
+  - [ ] Document/recommend memory limits and `--timeout` in CI.
+  - [ ] Run the image with `--memory`/`--pids-limit`/`--read-only` and `tmpfs` for `/tmp`.
+- **Tools.** Docker/K8s cgroup limits, `timeout(1)`, runner monitor.
 
-### R6 — SSRF / exfiltração via OSV (B4)
+### R6 — SSRF / exfiltration via OSV (B4)
 
-- ✅ **Risco de manipulação de URL mitigado**; a exfiltração passiva de metadados ao
-  provedor permanece (use `--offline`).
-- **Descrição.** O resolver de aliases consulta `https://api.osv.dev/v1/vulns/<id>`
-  (`internal/alias/osv.go`). O `<id>` vem da saída do scanner. Até a v0.2.3 era **concatenado
-  na path da URL sem sanitização**. A `BaseURL` é fixa (não controlável por flag), o que limita
-  SSRF clássico, mas um `id` adversário poderia conter caracteres de path/query.
-- **Impacto.** (a) Exfiltração passiva: a lista de IDs consultados revela quais
-  vulnerabilidades existem no alvo a um terceiro (OSV.dev). (b) Risco residual de
-  manipulação de URL se `id` não for validado.
-- **Probabilidade.** Baixa–Média.
-- **Severidade.** Médio.
-- **Mitigação (presente).** **`--offline` desliga totalmente o OSV** (em `runScan`,
-  `osv` só é instanciado quando `!f.offline`; usa apenas aliases locais do scanner + cache);
-  `BaseURL` fixa; cliente com **timeout de 8s**, `MaxRetries=2` e **backoff exponencial**
-  (base 200ms) sensível ao `ctx` — degradação graciosa: falha de rede nunca quebra o scan
-  (*DESIGN §7*); CVE é preferido localmente antes de tocar a rede, reduzindo nº de queries.
-- **Mitigação (presente) — validação do id.** ✅ O `id` é validado contra
-  `^[A-Za-z][A-Za-z0-9._-]{0,127}$` (`vulnIDPattern`) e passa por `url.PathEscape` (defesa em
-  profundidade) antes de compor a URL; ids malformados são **recusados sem tocar a rede**
-  (`"osv: refusing to query malformed vuln id"`). Isso impede que um id forjado injete
-  segmentos de path/query (`../`, `?`, `/`).
-- **Gaps remanescentes.** Sem allowlist de host explícita além da constante; a consulta ainda
-  vaza metadados (lista de IDs) ao provedor.
-- **Recomendação.**
-  - [x] ~~`url.PathEscape(id)` + validar formato antes da requisição~~ — feito.
-  - [ ] Documentar `--offline` para ambientes air-gapped / dados sensíveis.
-  - [ ] Permitir mirror interno de OSV via env, com allowlist de host.
-- **Ferramentas.** `gosec` (G107 url taint), proxy egress allowlist, `semgrep`.
+- ✅ **URL-manipulation risk mitigated**; passive metadata exfiltration to the provider
+  remains (use `--offline`).
+- **Description.** The alias resolver queries `https://api.osv.dev/v1/vulns/<id>`
+  (`internal/alias/osv.go`). The `<id>` comes from the scanner output. Until v0.2.3 it was
+  **concatenated into the URL path without sanitization**. `BaseURL` is fixed (not
+  flag-controllable), which limits classic SSRF, but an adversarial `id` could contain
+  path/query characters.
+- **Impact.** (a) Passive exfiltration: the list of queried IDs reveals which vulnerabilities
+  exist in the target to a third party (OSV.dev). (b) Residual URL-manipulation risk if `id`
+  is not validated.
+- **Likelihood.** Low–Medium.
+- **Severity.** Medium.
+- **Mitigation (present).** **`--offline` turns OSV off entirely** (in `runScan`, `osv` is
+  only instantiated when `!f.offline`; it then uses only scanner-local aliases + cache);
+  fixed `BaseURL`; client with an **8s timeout**, `MaxRetries=2` and **exponential backoff**
+  (200ms base) sensitive to `ctx` — graceful degradation: a network failure never breaks the
+  scan (*DESIGN §7*); CVE is preferred locally before touching the network, reducing the query
+  count.
+- **Mitigation (present) — id validation.** ✅ The `id` is validated against
+  `^[A-Za-z][A-Za-z0-9._-]{0,127}$` (`vulnIDPattern`) and passes through `url.PathEscape`
+  (defense in depth) before composing the URL; malformed ids are **refused without touching
+  the network** (`"osv: refusing to query malformed vuln id"`). This prevents a forged id from
+  injecting path/query segments (`../`, `?`, `/`).
+- **Remaining gaps.** No explicit host allowlist beyond the constant; the query still leaks
+  metadata (the list of IDs) to the provider.
+- **Recommendation.**
+  - [x] ~~`url.PathEscape(id)` + validate the format before the request~~ — done.
+  - [ ] Document `--offline` for air-gapped / sensitive-data environments.
+  - [ ] Allow an internal OSV mirror via env, with a host allowlist.
+- **Tools.** `gosec` (G107 url taint), egress proxy allowlist, `semgrep`.
 
-### R7 — Cache poisoning de `aliases.json` (B3)
+### R7 — Cache poisoning of `aliases.json` (B3)
 
-- ✅ **Mitigado** quanto a permissão e parse resiliente; integridade/assinatura ainda ausente.
-- **Descrição.** `internal/cache/store.go` é um KV JSON em `~/.cache/quorum/aliases.json`
-  (escrita atômica via `.tmp`+`rename`). Um arquivo corrompido/adulterado é **silenciosamente
-  degradado** para cache vazio; um atacante com acesso ao FS poderia mapear um GHSA para um
-  CVE errado, afetando a correlação.
-- **Impacto.** Correlação incorreta (false merge/split direcionado); ofuscação localizada.
-- **Probabilidade.** Baixa (exige acesso ao FS do usuário/runner).
-- **Severidade.** Médio.
-- **Mitigação (presente).**
-  - **Perm `0o600`** ao gravar (`Put` escreve o `.tmp` como `0o600` antes do `rename`) —
-    não mais world-readable.
-  - **Versionamento de schema:** `diskFormat.SchemaVersion` (`schemaVersion = 1`). `Open` só
-    adota o arquivo quando ele **faz parse E casa o schema E `Data != nil`**; um arquivo
-    legado/incompatível/corrompido **degrada para cache vazio** em vez de leitura mal-parseada
-    (rebuild único, sem migração).
-  - Escrita atômica; cache é só otimização (nunca quebra o scan); OSV é arbiter quando o
-    cache não tem a chave.
-- **Gaps remanescentes.** Sem integridade/assinatura por entrada; valores confiados sem
-  revalidação criptográfica; sem TTL.
-- **Recomendação.**
-  - [x] ~~Perm `0600` no arquivo de cache~~ — feito.
-  - [x] ~~Versão de schema~~ — feito (`schemaVersion`).
-  - [ ] Em CI efêmero, **não persistir cache** entre jobs não confiáveis, ou usar `--cache ""`.
-  - [ ] TTL e checksum/assinatura por entrada.
-- **Ferramentas.** controle de permissão de FS, `gosec` (G306 file perms).
+- ✅ **Mitigated** as to permission and resilient parsing; integrity/signing still absent.
+- **Description.** `internal/cache/store.go` is a JSON KV at `~/.cache/quorum/aliases.json`
+  (atomic write via `.tmp`+`rename`). A corrupted/tampered file is **silently degraded** to an
+  empty cache; an attacker with FS access could map a GHSA to the wrong CVE, affecting
+  correlation.
+- **Impact.** Incorrect correlation (targeted false merge/split); localized obfuscation.
+- **Likelihood.** Low (requires access to the user/runner FS).
+- **Severity.** Medium.
+- **Mitigation (present).**
+  - **Perm `0o600`** on write (`Put` writes the `.tmp` as `0o600` before `rename`) — no longer
+    world-readable.
+  - **Schema versioning:** `diskFormat.SchemaVersion` (`schemaVersion = 1`). `Open` only adopts
+    the file when it **parses AND matches the schema AND `Data != nil`**; a
+    legacy/incompatible/corrupt file **degrades to an empty cache** instead of a mis-parsed read
+    (single rebuild, no migration).
+  - Atomic write; the cache is only an optimization (it never breaks the scan); OSV is the
+    arbiter when the cache lacks the key.
+- **Remaining gaps.** No per-entry integrity/signing; values trusted without cryptographic
+  re-validation; no TTL.
+- **Recommendation.**
+  - [x] ~~Perm `0600` on the cache file~~ — done.
+  - [x] ~~Schema version~~ — done (`schemaVersion`).
+  - [ ] In ephemeral CI, **do not persist the cache** between untrusted jobs, or use `--cache ""`.
+  - [ ] Per-entry TTL and checksum/signature.
+- **Tools.** FS permission control, `gosec` (G306 file perms).
 
-### R8 — Exposição de findings (B3 / output)
+### R8 — Findings exposure (B3 / output)
 
-- ✅ **Mitigado** quanto a permissão e valores de segredo; classificação do artefato é
-  responsabilidade operacional.
-- **Descrição.** O relatório (SARIF/JSON/XML) contém vulnerabilidades, misconfigs e
-  **secrets detectados** (trivy/dockle emitem findings de segredo). Esse output é dado
-  sensível: revela a superfície de ataque do alvo e pode conter trechos próximos a segredos.
-- **Impacto.** Divulgação de postura de segurança / pistas de exploração a quem ler o
-  artefato.
-- **Probabilidade.** Média (artefatos de CI frequentemente são públicos ou amplamente
-  acessíveis).
-- **Severidade.** Médio.
-- **Mitigação (presente).**
-  - `emit` escreve com perm **`0o600`** (antes `0644`).
-  - **Redaction de valores de segredo:** o `Match` de um secret finding do trivy só é
-    persistido após `redactSecretText` (`internal/adapter/adapter.go`) — tokens longos
-    (`[A-Za-z0-9+/=_-]{12,}`) viram `<4 chars>…REDACTED…`, preservando contexto localizador
-    sem vazar o valor. O comentário no struct marca `Match` como *"sensitive: stored only
-    after redaction"*.
-  - Saída default é **stdout** (não persiste por padrão); `--min-severity` e `--quiet`
-    reduzem ruído; baseline `.quorumignore` permite suprimir findings conhecidos.
-- **Gaps remanescentes.** Redaction cobre o padrão de token longo; segredos curtos/atípicos
-  podem escapar; sem aviso automático de classificação do artefato.
-- **Recomendação.**
-  - [x] ~~Perm `0600` para `--output`~~ — feito.
-  - [x] ~~Redigir/mascarar valores de segredo~~ — feito (`redactSecretText`).
-  - [ ] Tratar relatórios SARIF como artefatos restritos (não públicos por padrão em CI).
-  - [ ] Documentar retenção/expurgo dos artefatos.
-- **Ferramentas.** controles de artifact storage do CI, DLP, ACL.
+- ✅ **Mitigated** as to permission and secret values; artifact classification is an
+  operational responsibility.
+- **Description.** The report (SARIF/JSON/XML) contains vulnerabilities, misconfigs and
+  **detected secrets** (trivy/dockle emit secret findings). This output is sensitive data: it
+  reveals the target's attack surface and may contain text near secrets.
+- **Impact.** Disclosure of security posture / exploitation clues to whoever reads the
+  artifact.
+- **Likelihood.** Medium (CI artifacts are often public or broadly accessible).
+- **Severity.** Medium.
+- **Mitigation (present).**
+  - `emit` writes with perm **`0o600`** (was `0644`).
+  - **Secret-value redaction:** a trivy secret finding's `Match` is only persisted after
+    `redactSecretText` (`internal/adapter/adapter.go`) — long tokens
+    (`[A-Za-z0-9+/=_-]{12,}`) become `<4 chars>…REDACTED…`, preserving locating context without
+    leaking the value. The struct comment marks `Match` as *"sensitive: stored only after
+    redaction"*.
+  - Default output is **stdout** (does not persist by default); `--min-severity` and `--quiet`
+    reduce noise; the `.quorumignore` baseline can suppress known findings.
+- **Remaining gaps.** Redaction covers the long-token pattern; short/atypical secrets may
+  escape; no automatic artifact-classification warning.
+- **Recommendation.**
+  - [x] ~~Perm `0600` for `--output`~~ — done.
+  - [x] ~~Redact/mask secret values~~ — done (`redactSecretText`).
+  - [ ] Treat SARIF reports as restricted artifacts (not public by default in CI).
+  - [ ] Document artifact retention/purging.
+- **Tools.** CI artifact-storage controls, DLP, ACL.
 
-### R9 — Crosswalk / baseline adulterado (B3)
+### R9 — Tampered crosswalk / baseline (B3)
 
-- **Descrição.** O crosswalk (YAML rule→control) e o `.quorumignore` influenciam correlação e
-  **supressão**. `resolveCrosswalkDir` faz fallback automático para `/opt/quorum/crosswalk`
-  quando `./crosswalk` não existe (e a flag não foi passada). Um baseline adulterado pode
-  suprimir findings reais; um crosswalk adulterado pode forçar merges incorretos.
-- **Impacto.** Ocultação de findings (supressão indevida) ou perda de granularidade.
-- **Probabilidade.** Baixa–Média.
-- **Severidade.** Médio.
-- **Mitigação (presente).** Supressões são **sempre logadas**
-  (`filtered: N suppressed by baseline …`); princípio *false split > false merge* + crosswalk
-  **derivado de output real** (favorece `false split`) limitam merge silencioso; o crosswalk
-  bundled (`aws.yaml`, `azure.yaml`, `gcp.yaml`, `k8s.yaml`) é parte da imagem assinada e o
-  log mostra `crosswalk=N rules`.
-- **Gaps.** Baseline/crosswalk do usuário não são assinados nem revisados; o fallback de
-  diretório pode mascarar um crosswalk vazio.
-- **Recomendação.**
-  - [ ] Versionar `.quorumignore`/crosswalk no repo com revisão obrigatória (CODEOWNERS).
-  - [ ] Alertar quando 0 regras são carregadas (já há log de `crosswalk=N`).
-  - [ ] Opcional: assinar/validar crosswalk customizado.
-- **Ferramentas.** code review/CODEOWNERS, git history, política de PR.
+- **Description.** The crosswalk (YAML rule→control) and `.quorumignore` influence correlation
+  and **suppression**. `resolveCrosswalkDir` falls back automatically to
+  `/opt/quorum/crosswalk` when `./crosswalk` does not exist (and the flag was not passed). A
+  tampered baseline can suppress real findings; a tampered crosswalk can force incorrect merges.
+- **Impact.** Hiding findings (improper suppression) or loss of granularity.
+- **Likelihood.** Low–Medium.
+- **Severity.** Medium.
+- **Mitigation (present).** Suppressions are **always logged**
+  (`filtered: N suppressed by baseline …`); the *false split > false merge* principle + a
+  crosswalk **derived from real output** (favoring `false split`) limit silent merges; the
+  bundled crosswalk (`aws.yaml`, `azure.yaml`, `gcp.yaml`, `k8s.yaml`) is part of the signed —
+  and now **attested** (R4) — image, and the log shows `crosswalk=N rules`.
+- **Gaps.** User baseline/crosswalk are neither signed nor reviewed; the directory fallback can
+  mask an empty crosswalk.
+- **Recommendation.**
+  - [ ] Version `.quorumignore`/crosswalk in the repo with mandatory review (CODEOWNERS).
+  - [ ] Alert when 0 rules are loaded (there is already a `crosswalk=N` log).
+  - [ ] Optional: sign/validate a custom crosswalk.
+- **Tools.** code review/CODEOWNERS, git history, PR policy.
 
-### R10 — RCE via parser/dependência de scanner trojanizado (B5 ⟶ B2)
+### R10 — RCE via a trojanized scanner parser/dependency (B5 ⟶ B2)
 
-- **Descrição.** Combinação de R4+R2: se um binário de scanner for trojanizado, ele roda
-  dentro do trust boundary e sua saída alimenta os parsers. É o pior caso de cadeia.
-- **Impacto.** Comprometimento total do container/runner.
-- **Probabilidade.** Baixa.
-- **Severidade.** Médio (alto impacto, baixa probabilidade dado o pin/checksum majoritário).
-- **Mitigação (presente).** Pin por digest (trivy/kics + bases) e checksum SHA256 dos demais
-  binários baixados (kubescape/polaris/kube-score/tfsec/terrascan/regula/conftest/dockle);
-  cosign + SLSA + SBOM atestados na imagem Quorum; `action.yml` faz `cosign verify` antes de
-  rodar; cap de stdout (512 MiB) limita o dano de saída adversária do binário.
-- **Recomendação.** Ver R4 (fechar grype/syft/checkov) e executar a imagem com privilégios
-  mínimos (rootless, `--read-only`, `--cap-drop=ALL`, sem `--privileged`).
-- **Ferramentas.** cosign, slsa-verifier, runtime hardening do container.
+- **Description.** Combination of R4+R2: if a scanner binary is trojanized, it runs inside the
+  trust boundary and its output feeds the parsers. It is the worst chained case.
+- **Impact.** Full compromise of the container/runner.
+- **Likelihood.** Low.
+- **Severity.** Medium (high impact, low likelihood given the majority pin/checksum).
+- **Mitigation (present).** Digest pin (trivy/kics + bases) and SHA256 checksum of the other
+  downloaded binaries (kubescape/polaris/kube-score/tfsec/terrascan/regula/conftest/dockle);
+  cosign + SLSA + SBOM attested on the Quorum image; `action.yml` runs `cosign verify` before
+  running; the stdout cap (512 MiB) limits the damage of a binary's adversarial output.
+- **Recommendation.** See R4 (close grype/syft/checkov) and run the image with least privilege
+  (rootless, `--read-only`, `--cap-drop=ALL`, no `--privileged`).
+- **Tools.** cosign, slsa-verifier, container runtime hardening.
+
+### R11 — Advisory-layer egress / AI output handling (B7, opt-in)
+
+- ✅ **Mitigated by design** (off by default; the surface only exists under `--advice`).
+- **Description.** The advisory layer (`--advice`) is **presentation-only**: it attaches
+  remediation templates, OWASP references and — when a provider is selected — a
+  natural-language recommendation. It **never** touches `correlationKey`, `fingerprint`, the
+  confidence score, aggregated severity, or the `fail-on` gate. Without `--advice` the output
+  is byte-identical. Three surfaces carry security weight:
+  - **Egress (remote provider).** `--advice-provider=remote` calls an external API
+    (`QUORUM_ADVICE_API_KEY`). Because data leaves the host it is **gated on explicit consent**
+    (`--advice-allow-egress`), **blocked by `--offline`** (*"--advice-provider=remote is
+    disabled by --offline"*) and it **refuses `--fix`** (that would upload source). Only the
+    **normalized finding** (title, path, control) is sent — **never source code**. Phases 0
+    (deterministic templates/`internal/enrich`) and 2 (lexical/semantic RAG over the
+    digest-pinned OWASP corpus, `internal/rag`) run **fully local, no egress**.
+  - **AI output handling.** LLM output is untrusted text. It is treated as **advisory only**
+    and each AI attachment is labeled *"AI-generated, advisory only"*; it never changes the
+    gate. `--advice-provider=local` (e.g. Ollama) and `--fix=suggest` are reproducible
+    (`temperature=0` + an on-disk cache keyed by `fingerprint+provider+model`) and degrade
+    gracefully: if the model is unreachable the report ships **without** AI advice and the scan
+    never fails.
+  - **Verify-the-fix.** `--fix=suggest` proposes a patch that must pass a **re-scan**: apply to
+    a temp copy, re-scan with the same scanner, keep the suggestion **only if** the finding is
+    gone and the file still parses. It **never auto-applies**.
+- **Impact.** (a) With the remote provider, the normalized finding is disclosed to an external
+  API (metadata about the target's posture). (b) Forged/hallucinated AI text if the endpoint is
+  rogue — but it is advisory-only and cannot flip the gate or the confidence.
+- **Likelihood.** Low (the whole layer is opt-in and off by default; remote additionally needs
+  consent + is offline-blocked).
+- **Severity.** Low.
+- **Mitigation (present).** Off by default (byte-identical output without `--advice`);
+  presentation-only (isolated from correlation/confidence/gate); remote egress consent-gated
+  (`--advice-allow-egress`) and `--offline`-blocked; remote refuses `--fix`; only the
+  normalized finding is sent, never source; AI attachments explicitly labeled; graceful
+  degradation on an unreachable model; verify-the-fix never auto-applies; the knowledge pack
+  is digest-pinned and **attested** (R4). New metrics `quorum_advice_enriched`,
+  `quorum_advice_provider`, `quorum_advice_fix{stage=proposed|verified}` make the layer's
+  behavior observable **only under `--advice`**.
+- **Remaining gaps.** The remote provider still discloses finding metadata to a third party by
+  design (mitigate with `--advice-provider=local` or `--offline`); trust in the AI text is the
+  operator's (it is advisory, never gating).
+- **Recommendation.**
+  - [x] ~~Gate remote egress on explicit consent and block it under `--offline`~~ — done.
+  - [x] ~~Keep the layer presentation-only and off by default~~ — done.
+  - [ ] Prefer `--advice-provider=local` for sensitive targets; keep `--offline` for air-gap.
+  - [ ] Rotate/scope `QUORUM_ADVICE_API_KEY`; never echo it in logs (`action.yml` forwards it
+        via env, does not print it).
+- **Tools.** egress proxy allowlist, secret management for the API key, `internal/evals`
+  harness (measures deterministic remediation coverage, OWASP reference relevance, and the
+  verify-the-fix rate in CI). See [AI](13-ia.md) and the design proposal
+  [21-proposta-ia.md](21-proposta-ia.md).
 
 ---
 
-## 5. OWASP Top 10 (2021) — mapeamento ao contexto CLI/Docker
+## 5. OWASP Top 10 (2021) — mapping to the CLI/Docker context
 
-| Categoria | Aplicabilidade ao Quorum | Risco(s) | Estado |
-|-----------|--------------------------|----------|--------|
-| A01 Broken Access Control | Parcial — sem authz própria; acesso = FS/CI runner | R3, R7, R8 | Depende do ambiente (perms `0o600`) |
-| A02 Cryptographic Failures | OSV via HTTPS; artefatos `0o600`; segredos redigidos | R6, R8 | OK (TLS + redaction) |
-| A03 Injection | **Central** — command/argument injection | R1 | ✅ Mitigado (argv, sem shell; recusa target `-`) |
-| A04 Insecure Design | *false split > false merge*, status transparente | R2, R9 | Forte por design |
-| A05 Security Misconfiguration | Perms `0o600` (relatório+cache), fallback de crosswalk, Docker run | R3, R7, R8 | ✅ Melhorado (perms fechadas) |
-| A06 Vulnerable & Outdated Components | 12 scanners/imagem base bundled | R4, R10 | ✅ Mitigado (pin/checksum + SLSA/SBOM; resta grype/syft/checkov) |
-| A07 Identification & Auth Failures | **N/A** — sem contas/auth | — | N/A |
-| A08 Software & Data Integrity Failures | cosign + SLSA + SBOM atestados; cache versionado; baseline não assinado | R4, R7, R9 | ✅ Mitigado em grande parte |
-| A09 Logging & Monitoring Failures | Logs de status/supressão (`text`/`json`); métricas Prometheus | R9 | OK (escopo CLI) |
-| A10 SSRF | OSV.dev (BaseURL fixa; id validado + `PathEscape`) | R6 | ✅ Mitigado (resta vazamento de metadados) |
+| Category | Applicability to Quorum | Risk(s) | State |
+|----------|-------------------------|---------|-------|
+| A01 Broken Access Control | Partial — no authz of its own; access = FS/CI runner | R3, R7, R8 | Depends on environment (`0o600` perms) |
+| A02 Cryptographic Failures | OSV over HTTPS; `0o600` artifacts; secrets redacted | R6, R8 | OK (TLS + redaction) |
+| A03 Injection | **Central** — command/argument injection | R1 | ✅ Mitigated (argv, no shell; target `-` refused) |
+| A04 Insecure Design | *false split > false merge*, transparent status | R2, R9 | Strong by design |
+| A05 Security Misconfiguration | `0o600` perms (report+cache), crosswalk fallback, Docker run | R3, R7, R8 | ✅ Improved (permissions closed) |
+| A06 Vulnerable & Outdated Components | 12 scanners/base image bundled | R4, R10 | ✅ Mitigated (pin/checksum + SLSA/SBOM; grype/syft/checkov remain) |
+| A07 Identification & Auth Failures | **N/A** — no accounts/auth | — | N/A |
+| A08 Software & Data Integrity Failures | cosign + SLSA + SBOM attested (image, binaries, knowledge pack); versioned cache; unsigned baseline | R4, R7, R9, R11 | ✅ Mostly mitigated |
+| A09 Logging & Monitoring Failures | Status/suppression logs (`text`/`json`); Prometheus metrics | R9 | OK (CLI scope) |
+| A10 SSRF | OSV.dev (fixed BaseURL; validated id + `PathEscape`); opt-in remote advice endpoint is consent-gated + `--offline`-blocked | R6, R11 | ✅ Mitigated (metadata leak remains) |
 
 ---
 
-## 6. OWASP API Security Top 10 (2023) — mapeado ao CLI
+## 6. OWASP API Security Top 10 (2023) — mapped to the CLI
 
-O Quorum **não expõe API REST/HTTP** (sem servidor, sem endpoints) — N/A por arquitetura.
-É **cliente** da API OSV.dev. O Top 10 de API se aplica por analogia ao consumo dessa API:
+Quorum **exposes no REST/HTTP API** (no server, no endpoints) — N/A by architecture. It is a
+**client** of the OSV.dev API (and, only under `--advice-provider`, of an AI endpoint). The
+API Top 10 applies by analogy to that consumption:
 
-| Item | Aplicabilidade | Observação |
-|------|----------------|------------|
-| API1 BOLA | N/A | Sem objetos/usuários expostos |
-| API2 Broken Authentication | N/A | OSV é endpoint público sem auth |
-| API3 BOPLA | Parcial | Quorum confia em campos da resposta OSV (R6) — tratados como não confiáveis |
-| API4 Unrestricted Resource Consumption | ✅ Mitigado | Timeout 8s + `MaxRetries=2` + backoff no cliente OSV |
-| API5 BFLA | N/A | Sem funções/níveis |
+| Item | Applicability | Note |
+|------|---------------|------|
+| API1 BOLA | N/A | No exposed objects/users |
+| API2 Broken Authentication | N/A | OSV is a public endpoint without auth (the opt-in remote advice API uses `QUORUM_ADVICE_API_KEY`) |
+| API3 BOPLA | Partial | Quorum trusts fields of the OSV response (R6) — treated as untrusted; AI output is advisory-only (R11) |
+| API4 Unrestricted Resource Consumption | ✅ Mitigated | 8s timeout + `MaxRetries=2` + backoff on the OSV client |
+| API5 BFLA | N/A | No functions/levels |
 | API6 Unrestricted Business Flows | N/A | — |
-| API7 SSRF | ✅ Mitigado | BaseURL fixa; `id` validado + `PathEscape` (R6); resta vazamento de metadados |
-| API8 Security Misconfiguration | Parcial | `--offline` para air-gap |
-| API9 Improper Inventory | N/A | Um único endpoint conhecido |
-| API10 Unsafe Consumption of APIs | ✅ Mitigado | `id` validado/encodado, resposta tratada como não confiável (R6) |
+| API7 SSRF | ✅ Mitigated | Fixed BaseURL; validated `id` + `PathEscape` (R6); metadata leak remains |
+| API8 Security Misconfiguration | Partial | `--offline` for air-gap; remote advice is off + consent-gated (R11) |
+| API9 Improper Inventory | N/A | A single known endpoint |
+| API10 Unsafe Consumption of APIs | ✅ Mitigated | `id` validated/encoded, response treated as untrusted (R6); AI text labeled advisory-only (R11) |
 
-> **Proposta futura (claramente separada):** *se* o Quorum vier a expor uma API/daemon, este
-> Top 10 passa a ser primário (authn/z, rate limit, BOLA). Hoje é **N/A** por design.
-
----
-
-## 7. OWASP ASVS 5.0 — controles aplicáveis ao escopo
-
-Nível alvo recomendado: **ASVS L1 (com L2 onde aplicável a ferramenta de linha de comando)**.
-
-| Capítulo ASVS | Requisito relevante | Estado no Quorum |
-|---------------|---------------------|------------------|
-| V1 Encoding/Sanitization | Tratar saída de scanner e resposta OSV como não confiável | Parcial (R2: cap + redaction feitos; sanitização SARIF pendente; R6 `id` encodado) |
-| V2 Validation | Validar `target`, `--output`, `--log-format`, `id` OSV | ✅ Coberto (R1/R3/R6); resta validação semântica de imagem/path |
-| V5 File Handling | Path traversal em `--output`/cache | ✅ `--output` (R3, `Clean`+`0o600`) e cache `aliases.json` (R7, `0o600`+schema) mitigados |
-| V8 Data Protection | Findings/secrets em repouso | ✅ Mitigado (`0o600` + redaction, R8) |
-| V10 Communication | TLS para OSV | OK |
-| V12 Secure Comms / Egress | `--offline`, allowlist de host | Parcial (R6: `--offline` ok; allowlist pendente) |
-| V14 Configuration | Pin de dependências, hardening de build | ✅ Mitigado em grande parte (R4: pin/checksum + SLSA/SBOM) |
-| V50 (Authn) / V51 (Session) | Autenticação/sessão | **N/A** — sem usuários |
+> **Future proposal (clearly separated):** *if* Quorum ever exposes an API/daemon, this Top 10
+> becomes primary (authn/z, rate limit, BOLA). Today it is **N/A** by design.
 
 ---
 
-## 8. OWASP SAMM — maturidade do processo
+## 7. OWASP ASVS 5.0 — controls applicable to the scope
 
-| Função SAMM | Prática | Evidência no projeto | Maturidade alvo |
-|-------------|---------|----------------------|-----------------|
-| Governance | Education & Guidance | DESIGN.md §12/§14, este doc, GitHub Pages (MkDocs Material) | 2 |
-| Design | Threat Assessment | STRIDE/DREAD deste doc | 2 |
-| Design | Security Requirements | Princípio *false split > false merge*; *0 findings ≠ safe* | 2 |
-| Implementation | Secure Build | Dockerfile pin/checksum, GoReleaser, cosign + SLSA + SBOM atestados | 3 |
-| Implementation | Software Dependencies | Pin/checksum de 10/12 scanners; resta grype/syft/checkov | 2 |
-| Verification | Security Testing | Contract tests por adapter; cobertura no CI; E2E | 2→3 |
+Recommended target level: **ASVS L1 (with L2 where applicable to a command-line tool)**.
+
+| ASVS chapter | Relevant requirement | State in Quorum |
+|--------------|----------------------|-----------------|
+| V1 Encoding/Sanitization | Treat scanner output, OSV response and AI output as untrusted | Partial (R2: cap + redaction done; SARIF sanitization pending; R6 `id` encoded; R11 AI advisory-only) |
+| V2 Validation | Validate `target`, `--output`, `--log-format`, OSV `id` | ✅ Covered (R1/R3/R6); semantic image/path validation remains |
+| V5 File Handling | Path traversal in `--output`/cache | ✅ `--output` (R3, `Clean`+`0o600`) and `aliases.json` cache (R7, `0o600`+schema) mitigated |
+| V8 Data Protection | Findings/secrets at rest | ✅ Mitigated (`0o600` + redaction, R8) |
+| V10 Communication | TLS for OSV | OK |
+| V12 Secure Comms / Egress | `--offline`, host allowlist, advisory egress consent | Partial (R6: `--offline` ok; allowlist pending; R11: remote egress consent-gated + offline-blocked) |
+| V14 Configuration | Dependency pinning, build hardening | ✅ Mostly mitigated (R4: pin/checksum + SLSA/SBOM + attested knowledge pack) |
+| V50 (Authn) / V51 (Session) | Authentication/session | **N/A** — no users |
+
+---
+
+## 8. OWASP SAMM — process maturity
+
+| SAMM function | Practice | Evidence in the project | Target maturity |
+|---------------|----------|-------------------------|-----------------|
+| Governance | Education & Guidance | DESIGN.md §12/§14, this doc, GitHub Pages (MkDocs Material) | 2 |
+| Design | Threat Assessment | STRIDE/DREAD in this doc | 2 |
+| Design | Security Requirements | *false split > false merge*; *0 findings ≠ safe* | 2 |
+| Implementation | Secure Build | Dockerfile pin/checksum, GoReleaser, cosign + SLSA + SBOM + attested knowledge pack | 3 |
+| Implementation | Software Dependencies | Pin/checksum of 10/12 scanners; grype/syft/checkov remain | 2 |
+| Verification | Security Testing | Per-adapter contract tests; CI coverage; E2E; `internal/evals` harness | 2→3 |
 | Verification | Architecture Assessment | Trust boundaries (§1) | 2 |
-| Operations | Incident Mgmt | Status transparente por scanner; métricas Prometheus | 1→2 (definir runbook) |
+| Operations | Incident Mgmt | Transparent per-scanner status; Prometheus metrics | 1→2 (define runbook) |
 
 ---
 
 ## 9. OWASP MASVS — **N/A**
 
-O Quorum não é aplicação móvel: não há app iOS/Android, sem armazenamento em dispositivo,
-sem IPC móvel, sem WebView. **Todos os controles MASVS (STORAGE, CRYPTO, AUTH, NETWORK,
-PLATFORM, CODE, RESILIENCE) são N/A.** Os temas equivalentes de proteção de dados em repouso
-e rede são cobertos por ASVS (§7) e pelos riscos R6/R8.
+Quorum is not a mobile application: there is no iOS/Android app, no on-device storage, no
+mobile IPC, no WebView. **All MASVS controls (STORAGE, CRYPTO, AUTH, NETWORK, PLATFORM, CODE,
+RESILIENCE) are N/A.** The equivalent themes of protecting data at rest and in transit are
+covered by ASVS (§7) and by risks R6/R8.
 
-## 10. OWASP LLM Top 10 — **N/A**
+## 10. OWASP LLM Top 10 — applies **only when the opt-in AI layer is enabled**
 
-O Quorum **não usa IA/LLM** em nenhum ponto: correlação e consenso são determinísticos
-(`correlationKey`, `Fingerprint = sha256(correlationKey)`, fórmula de confiança baseada em
-diversidade de engines/severidade/confirmação autoritativa). Não há prompts, embeddings,
-RAG ou agentes. **LLM01–LLM10 não se aplicam.**
+The Quorum **core uses no AI/LLM**: correlation and consensus are deterministic
+(`correlationKey`, `Fingerprint = sha256(correlationKey)`, a confidence formula based on
+engine diversity/severity/authoritative confirmation). The **advisory layer** (`--advice`) is
+**opt-in and off by default**, and even then Phase 0 (curated templates, `internal/enrich`)
+and Phase 2 (RAG over the digest-pinned OWASP corpus, `internal/rag`) are **deterministic and
+model-free**. An actual LLM is queried only under `--advice-provider=local|remote`
+(`internal/advisor`). Therefore the LLM Top 10 **does not apply to the deterministic core**;
+when the AI layer is enabled, the relevant items are already addressed by the R11 design:
 
-> **Proposta futura (separada):** se um dia houver enriquecimento por LLM (ex.: sumarização
-> de findings), reavaliar Prompt Injection (LLM01), Insecure Output Handling (LLM02) e
-> Sensitive Information Disclosure (LLM06), tratando a saída do LLM como não confiável.
+| LLM risk | Where it applies | State when AI enabled |
+|----------|------------------|-----------------------|
+| LLM01 Prompt Injection | A hostile finding's text becomes part of the prompt | Advisory-only output; never gates; `temperature=0` |
+| LLM02 Insecure Output Handling | LLM text flows into the report | Labeled *"AI-generated, advisory only"*; not sanitized into the gate/confidence |
+| LLM05 Supply Chain | OWASP corpus / model | Corpus is **digest-pinned + attested** (R4); local model runs on-host |
+| LLM06 Sensitive Information Disclosure | Remote provider egress | Consent-gated (`--advice-allow-egress`) + `--offline`-blocked; only the normalized finding is sent, never source; `--fix` refused remotely (R11) |
+| LLM10 Model Theft | N/A | Quorum ships no model of its own |
 
----
-
-## 11. MITRE ATT&CK — TTPs relevantes (atacante mira o pipeline)
-
-| Tática | Técnica | Relação com o Quorum | Mitigação |
-|--------|---------|----------------------|-----------|
-| Initial Access | T1195 Supply Chain Compromise | Binário de scanner / imagem trojanizada (R4/R10) | Pin/checksum, cosign + SLSA + SBOM |
-| Execution | T1059 Command/Scripting Interpreter | Shell-out (R1) | argv sem shell; recusa target `-` |
-| Execution | T1203 Exploitation for Client Execution | Parser explorado por saída forjada (R2) | parsing estruturado, cap 512 MiB, fuzzing |
-| Persistence | T1554 Compromise Host Software Binaries | Substituir scanner no PATH (modo `:slim`) | imagem `:full` assinada; PATH controlado |
-| Defense Evasion | T1027/T1070 Obfuscation/Indicator Removal | Baseline/crosswalk adulterado (R9) | supressões sempre logadas |
-| Discovery | T1082/T1083 System/File Discovery | Findings revelam superfície (R8) | perms `0o600`, redaction, restringir artefatos |
-| Exfiltration | T1041 Exfil over C2 / web | IDs vazados via OSV (R6) | `--offline`, id validado, egress allowlist |
-| Impact | T1499 Endpoint DoS | Alvo gigante / zip bomb (R5) | cap de alvo 20 GiB, cap de stdout 512 MiB, timeout |
-
-## 12. MITRE ATLAS — **N/A**
-
-ATLAS cobre ameaças a sistemas de **machine learning** (evasão de modelo, envenenamento de
-dados de treino, extração de modelo). O Quorum não possui componente de ML/IA (ver §10),
-portanto **nenhuma técnica ATLAS é aplicável**. O envenenamento relevante aqui é de **cache
-de aliases** (R7), tratado como tampering de dados clássico, não como ML data poisoning.
+> **Honest framing.** Without `--advice` there is no AI at all and LLM01–LLM10 are inert. With
+> `--advice-provider=local|remote` the layer stays presentation-only, so a compromised model
+> can at most produce misleading advisory text — it cannot change `correlationKey`,
+> `fingerprint`, confidence, aggregated severity, or the `fail-on` gate. See [AI](13-ia.md)
+> and [21-proposta-ia.md](21-proposta-ia.md).
 
 ---
 
-## 13. LINDDUN — privacidade
+## 11. MITRE ATT&CK — relevant TTPs (attacker targets the pipeline)
 
-Dados pessoais processados pelo Quorum são **mínimos e incidentais** (não há contas; pode
-haver metadados em paths/segredos detectados). Mapeamento:
+| Tactic | Technique | Relation to Quorum | Mitigation |
+|--------|-----------|--------------------|------------|
+| Initial Access | T1195 Supply Chain Compromise | Trojanized scanner binary / image (R4/R10) | Pin/checksum, cosign + SLSA + SBOM + attested knowledge pack |
+| Execution | T1059 Command/Scripting Interpreter | Shell-out (R1) | argv, no shell; target `-` refused |
+| Execution | T1203 Exploitation for Client Execution | Parser exploited by forged output (R2) | structured parsing, 512 MiB cap, fuzzing |
+| Persistence | T1554 Compromise Host Software Binaries | Replace scanner in PATH (`:slim` mode) | signed `:full` image; controlled PATH |
+| Defense Evasion | T1027/T1070 Obfuscation/Indicator Removal | Tampered baseline/crosswalk (R9) | suppressions always logged |
+| Discovery | T1082/T1083 System/File Discovery | Findings reveal surface (R8) | `0o600` perms, redaction, restrict artifacts |
+| Exfiltration | T1041 Exfil over C2 / web | IDs leaked via OSV (R6); finding metadata via remote advice (R11) | `--offline`, validated id, egress allowlist; remote advice consent-gated + offline-blocked |
+| Impact | T1499 Endpoint DoS | Giant target / zip bomb (R5) | 20 GiB target cap, 512 MiB stdout cap, timeout |
 
-| Ameaça LINDDUN | Aplicabilidade | Risco | Mitigação |
-|----------------|----------------|-------|-----------|
-| **L**inkability | Baixa | IDs de vuln consultados na OSV correlacionáveis | `--offline` |
-| **I**dentifiability | Baixa | Paths/secrets podem conter dados pessoais | min-severity, redaction (`redactSecretText`) |
-| **N**on-repudiation | N/A | Sem ações de usuário a repudiar | — |
-| **D**etectability | Média | Consulta OSV revela existência de vuln (R6) | `--offline`, mirror interno |
-| **D**isclosure of info | Média | Relatório/secrets expostos (R8) | perms `0o600`, redaction, restrição de artefato |
-| **U**nawareness | Baixa | — | documentação (GitHub Pages) |
-| **N**on-compliance | Média | LGPD se findings contiverem dado pessoal | ver §19 |
+## 12. MITRE ATLAS — **N/A** (core); opt-in AI layer noted
+
+ATLAS covers threats to **machine-learning systems** (model evasion, training-data poisoning,
+model extraction). The Quorum **core has no ML/AI component** (see §10), so **no ATLAS
+technique applies to it**. The poisoning relevant here is of the **alias cache** (R7), handled
+as classic data tampering, not ML data poisoning. When the **opt-in AI layer** is enabled
+(`--advice-provider=local|remote`), Quorum acts as a *client* of an external model rather than
+training/serving one, so ATLAS still barely applies — the residual concern (untrusted model
+output, provider egress) is covered by R11, and the RAG corpus is digest-pinned + attested
+(R4).
+
+---
+
+## 13. LINDDUN — privacy
+
+Personal data processed by Quorum is **minimal and incidental** (no accounts; there may be
+metadata in paths/detected secrets). Mapping:
+
+| LINDDUN threat | Applicability | Risk | Mitigation |
+|----------------|---------------|------|------------|
+| **L**inkability | Low | Vuln IDs queried on OSV correlatable | `--offline` |
+| **I**dentifiability | Low | Paths/secrets may contain personal data | min-severity, redaction (`redactSecretText`) |
+| **N**on-repudiation | N/A | No user actions to repudiate | — |
+| **D**etectability | Medium | An OSV query reveals a vuln's existence (R6) | `--offline`, internal mirror |
+| **D**isclosure of info | Medium | Report/secrets exposed (R8); finding metadata to a remote advice provider (R11) | `0o600` perms, redaction, artifact restriction; `--advice-provider=local`/`--offline` |
+| **U**nawareness | Low | — | documentation (GitHub Pages) |
+| **N**on-compliance | Medium | LGPD if findings contain personal data | see §19 |
 
 ---
 
 ## 14. NIST Cybersecurity Framework (CSF 2.0)
 
-| Função | Estado | Evidência / lacuna |
-|--------|--------|--------------------|
-| **GOVERN** | Parcial | Princípios e riscos documentados; falta runbook de incidente |
-| **IDENTIFY** | Bom | Trust boundaries, inventário de dependências (Dockerfile), SBOM atestada |
-| **PROTECT** | Bom | cosign + SLSA + SBOM, `--offline`, perms `0o600`, caps de DoS; resta pin de grype/syft/checkov |
-| **DETECT** | Bom (escopo) | Status por scanner, *0 findings ≠ safe*, supressões logadas, métricas Prometheus |
-| **RESPOND** | Inicial | Mensagens acionáveis (OOM/probe); sem processo formal |
-| **RECOVER** | N/A→Inicial | Ferramenta stateless; rebuild da imagem refaz estado |
+| Function | State | Evidence / gap |
+|----------|-------|----------------|
+| **GOVERN** | Partial | Principles and risks documented; incident runbook missing |
+| **IDENTIFY** | Good | Trust boundaries, dependency inventory (Dockerfile), attested SBOM |
+| **PROTECT** | Good | cosign + SLSA + SBOM + attested knowledge pack, `--offline`, `0o600` perms, DoS caps; grype/syft/checkov pin remains |
+| **DETECT** | Good (scope) | Per-scanner status, *0 findings ≠ safe*, suppressions logged, Prometheus metrics |
+| **RESPOND** | Initial | Actionable messages (OOM/probe); no formal process |
+| **RECOVER** | N/A→Initial | Stateless tool; image rebuild restores state |
 
-## 15. NIST SP 800-53 (controles selecionados)
+## 15. NIST SP 800-53 (selected controls)
 
-| Família/Controle | Aplicação | Estado |
-|------------------|-----------|--------|
-| AC-3/AC-6 Least Privilege | Rodar container rootless, `--cap-drop=ALL` | Recomendado (gap operacional) |
-| AU-2/AU-12 Audit Logging | Logs de execução/supressão (`text`/`json`); métricas | OK (escopo) |
-| CM-7 Least Functionality | `--scanners` limita superfície | OK |
-| SA-12 Supply Chain Protection | Pin/checksum + cosign + SLSA + SBOM | ✅ Mitigado em grande parte (R4) |
-| SC-7 Boundary Protection | Egress só para OSV; `--offline` | Parcial |
+| Family/Control | Application | State |
+|----------------|-------------|-------|
+| AC-3/AC-6 Least Privilege | Run container rootless, `--cap-drop=ALL` | Recommended (operational gap) |
+| AU-2/AU-12 Audit Logging | Execution/suppression logs (`text`/`json`); metrics | OK (scope) |
+| CM-7 Least Functionality | `--scanners` limits the surface; advisory off by default | OK |
+| SA-12 Supply Chain Protection | Pin/checksum + cosign + SLSA + SBOM + attested knowledge pack | ✅ Mostly mitigated (R4) |
+| SC-7 Boundary Protection | Egress only to OSV; `--offline`; remote advice consent-gated + offline-blocked | Partial (R6/R11) |
 | SC-8 Transmission Confidentiality | TLS OSV | OK |
-| SI-7 Software/Info Integrity | Assinatura/atestação de artefatos; cache versionado (`0o600`) | ✅ Mitigado (R4/R7) |
-| SI-10 Input Validation | Validação de target/output/id/log-format | ✅ Coberto (R1/R3/R6) |
+| SI-7 Software/Info Integrity | Artifact signing/attestation (image, binaries, knowledge pack); versioned cache (`0o600`) | ✅ Mitigated (R4/R7) |
+| SI-10 Input Validation | Validation of target/output/id/log-format | ✅ Covered (R1/R3/R6) |
 
-## 16. CIS Controls v8 (relevantes)
+## 16. CIS Controls v8 (relevant)
 
-| Control | Aplicação | Estado |
-|---------|-----------|--------|
-| 2 Inventory of Software | Dockerfile lista scanners/versões; SBOM atestada | OK |
-| 4 Secure Configuration | Hardening de container, perms `0o600` | ✅ Melhorado |
-| 7 Continuous Vuln Mgmt | É o propósito do Quorum (consenso, 12 scanners) | Core |
-| 8 Audit Log Mgmt | Logs (`text`/`json`) + métricas Prometheus | OK |
-| 16 Application Software Security | SDL deste doc, contract tests, cobertura no CI | Parcial |
-| 18 Penetration Testing | Fuzzing de parsers recomendado | Gap |
+| Control | Application | State |
+|---------|-------------|-------|
+| 2 Inventory of Software | Dockerfile lists scanners/versions; attested SBOM | OK |
+| 4 Secure Configuration | Container hardening, `0o600` perms | ✅ Improved |
+| 7 Continuous Vuln Mgmt | Quorum's purpose (consensus, 12 scanners) | Core |
+| 8 Audit Log Mgmt | Logs (`text`/`json`) + Prometheus metrics | OK |
+| 16 Application Software Security | This doc's SDL, contract tests, CI coverage, `internal/evals` | Partial |
+| 18 Penetration Testing | Parser fuzzing recommended | Gap |
 
-## 17. ISO/IEC 27001:2022 (Anexo A — controles relevantes)
+## 17. ISO/IEC 27001:2022 (Annex A — relevant controls)
 
-| Controle | Tema | Estado |
-|----------|------|--------|
-| A.5.23 Segurança em serviços cloud | Uso de OSV.dev | Parcial (`--offline`) |
-| A.8.8 Gestão de vulnerabilidades técnicas | Produto-fim | Core |
-| A.8.28 Codificação segura | argv, parsing estruturado, caps, redaction | ✅ Melhorado |
-| A.8.30 Outsourced/3rd-party | 12 scanners terceiros bundled | ✅ Mitigado em grande parte (pin/checksum) |
-| A.5.31 Requisitos legais (LGPD) | Dados em findings | Ver §19 |
-| A.8.16 Monitoramento | Status por scanner + métricas | OK |
+| Control | Theme | State |
+|---------|-------|-------|
+| A.5.23 Security in cloud services | Use of OSV.dev; opt-in remote advice API | Partial (`--offline`, consent-gated egress) |
+| A.8.8 Technical vulnerability management | End product | Core |
+| A.8.28 Secure coding | argv, structured parsing, caps, redaction | ✅ Improved |
+| A.8.30 Outsourced/3rd-party | 12 third-party scanners bundled | ✅ Mostly mitigated (pin/checksum) |
+| A.5.31 Legal requirements (LGPD) | Data in findings | See §19 |
+| A.8.16 Monitoring | Per-scanner status + metrics | OK |
 
 ## 18. PCI DSS v4.0
 
-O Quorum não armazena/processa dados de cartão (não há CHD/SAD). É **ferramenta de apoio à
-conformidade**, não um sistema no escopo CDE.
+Quorum stores/processes no cardholder data (no CHD/SAD). It is a **compliance-support tool**,
+not a system in CDE scope.
 
-| Requisito | Relação | Estado |
-|-----------|---------|--------|
-| Req 6.2/6.3 Software seguro e patching | Quorum ajuda a evidenciar SCA/IaC/misconfig/K8s | Apoio |
-| Req 6.4.3 Componentes de software | SBOM atestada/pin | ✅ Apoio reforçado |
-| Req 11.3 Detecção de vulnerabilidades | Scans de consenso em CI (12 scanners) | Apoio |
-| Req 12 Políticas | Integrar Quorum ao processo | Organizacional |
-| Demais (1–4, 7–10) | **N/A** — sem CHD, sem rede CDE | N/A |
+| Requirement | Relation | State |
+|-------------|----------|-------|
+| Req 6.2/6.3 Secure software and patching | Quorum helps evidence SCA/IaC/misconfig/K8s | Support |
+| Req 6.4.3 Software components | Attested SBOM/pin | ✅ Reinforced support |
+| Req 11.3 Vulnerability detection | Consensus scans in CI (12 scanners) | Support |
+| Req 12 Policies | Integrate Quorum into the process | Organizational |
+| Others (1–4, 7–10) | **N/A** — no CHD, no CDE network | N/A |
 
-## 19. LGPD (Lei 13.709/2018)
+## 19. LGPD (Law 13.709/2018)
 
-O Quorum **não coleta dados pessoais de usuários** (sem contas, sem telemetria de usuário; o
-`--metrics` grava apenas contagens agregadas). Risco residual: **dados pessoais podem aparecer
-incidentalmente** em findings (paths, segredos/credenciais detectados, e-mails em código).
+Quorum **collects no personal data from users** (no accounts, no user telemetry; `--metrics`
+writes only aggregated counts). Residual risk: **personal data may appear incidentally** in
+findings (paths, detected secrets/credentials, emails in code).
 
-| Aspecto | Situação | Ação |
-|---------|----------|------|
-| Coleta direta de dado pessoal | Nenhuma | — |
-| Dado pessoal incidental em relatórios | Possível (R8) | Tratar relatório como restrito (`0o600`); redaction de segredos |
-| Transferência internacional | Consulta a OSV.dev (EUA) envia **apenas IDs de vuln** validados, não dado pessoal | `--offline` para air-gap |
-| Base legal / minimização | Saída default em stdout; `--min-severity` | Reter o mínimo |
-| Direitos do titular | N/A (sem cadastro) | — |
+| Aspect | Situation | Action |
+|--------|-----------|--------|
+| Direct collection of personal data | None | — |
+| Incidental personal data in reports | Possible (R8) | Treat the report as restricted (`0o600`); secret redaction |
+| International transfer | An OSV.dev query (USA) sends **only validated vuln IDs**, not personal data; the opt-in remote advice provider sends only the normalized finding, never source (R11) | `--offline` for air-gap; `--advice-provider=local` |
+| Legal basis / minimization | Default output to stdout; `--min-severity` | Retain the minimum |
+| Data-subject rights | N/A (no registration) | — |
 
 ---
 
-## 20. Mitigações presentes vs. gaps (resumo executivo)
+## 20. Present mitigations vs. gaps (executive summary)
 
 ```mermaid
 quadrantChart
-  title Mitigações: cobertura vs. esforco para fechar gaps
-  x-axis "Baixa cobertura atual" --> "Alta cobertura atual"
-  y-axis "Baixo esforco" --> "Alto esforco"
-  quadrant-1 "Manter"
-  quadrant-2 "Investir"
+  title Mitigations: coverage vs. effort to close gaps
+  x-axis "Low current coverage" --> "High current coverage"
+  y-axis "Low effort" --> "High effort"
+  quadrant-1 "Maintain"
+  quadrant-2 "Invest"
   quadrant-3 "Quick wins"
-  quadrant-4 "Planejar"
-  "argv sem shell + target - (R1)": [0.88, 0.2]
+  quadrant-4 "Plan"
+  "argv no shell + target - (R1)": [0.88, 0.2]
   "cosign + SLSA + SBOM (R4)": [0.82, 0.55]
-  "--offline + id validado (R6)": [0.85, 0.2]
-  "status transparente (R5)": [0.85, 0.25]
+  "--offline + validated id (R6)": [0.85, 0.2]
+  "transparent status (R5)": [0.85, 0.25]
   "--output Clean+0600 (R3)": [0.85, 0.2]
   "cache 0600 + schema (R7)": [0.8, 0.2]
-  "redaction de segredos (R8)": [0.8, 0.25]
-  "caps de DoS 512MiB/20GiB (R5)": [0.82, 0.3]
+  "secret redaction (R8)": [0.8, 0.25]
+  "DoS caps 512MiB/20GiB (R5)": [0.82, 0.3]
+  "advisory opt-in + egress gate (R11)": [0.86, 0.22]
   "pin grype/syft/checkov (R4)": [0.4, 0.45]
-  "sanitizacao SARIF (R2)": [0.3, 0.4]
+  "SARIF sanitization (R2)": [0.3, 0.4]
 ```
 
-**Já presentes (forças):**
-- Shell-out sem `sh -c` — argumentos via argv (`exec.CommandContext`); target iniciando com
-  `-` recusado (`validateTargetRef`).
-- Parsing estruturado por struct + contract tests por adapter (12 adapters) com fixtures
-  versionadas; cap de stdout em 512 MiB (`capWriter`); redaction de segredos.
-- `--offline` desliga OSV; cliente OSV com timeout 8s / retry / backoff e degradação graciosa;
-  `id` validado (`vulnIDPattern`) + `url.PathEscape`.
-- `--output` normalizado (`filepath.Clean`) e escrito `0o600`; cache `aliases.json` `0o600` +
-  `schemaVersion`; cap de tamanho de alvo em 20 GiB (`checkTargetSize`).
-- Distribuição endurecida: **cosign keyless (OIDC) com retry + atestação SLSA
-  build-provenance + SBOM SPDX atestada** (imagem e por-binário), re-verificadas no release;
-  `action.yml` faz `cosign verify` antes de rodar e auto-monta o Docker socket em
-  `type: image`; tag móvel `v0` avançada automaticamente por `tag-major.yml`.
-- Pin por digest de trivy/kics + bases; checksum SHA256 de kubescape/polaris/kube-score/tfsec/
-  terrascan/regula/conftest/dockle; grype DB pré-cacheado e não-expirável.
-- Timeout por scanner + probe de versão que distingue timeout/OOM/ausente; status por scanner,
-  *"0 findings is not proof of safety"*, supressões logadas; logs `text`/`json` + métricas
-  Prometheus (`--metrics`).
-- Design *false split > false merge* + crosswalk derivado de output real limitam ocultação.
+**Already present (strengths):**
+- Shell-out without `sh -c` — arguments via argv (`exec.CommandContext`); a target starting
+  with `-` is refused (`validateTargetRef`).
+- Structured struct-based parsing + per-adapter contract tests (12 adapters) with versioned
+  fixtures; 512 MiB stdout cap (`capWriter`); secret redaction.
+- `--offline` turns OSV off; OSV client with 8s timeout / retry / backoff and graceful
+  degradation; `id` validated (`vulnIDPattern`) + `url.PathEscape`.
+- `--output` normalized (`filepath.Clean`) and written `0o600`; `aliases.json` cache `0o600` +
+  `schemaVersion`; 20 GiB target size cap (`checkTargetSize`).
+- Hardened distribution: **keyless cosign (OIDC) with retry + SLSA build-provenance attestation
+  + attested SPDX SBOM** (image and per-binary) + an **attested advisory knowledge pack**
+  (`knowledge` job), all re-verified in the release; `action.yml` runs `cosign verify` before
+  running and auto-mounts the Docker socket for `type: image`; the moving `v0` tag is advanced
+  automatically by `tag-major.yml`.
+- Digest pin of trivy/kics + bases; SHA256 checksum of
+  kubescape/polaris/kube-score/tfsec/terrascan/regula/conftest/dockle; pre-cached,
+  non-expiring Grype DB.
+- Per-scanner timeout + version probe distinguishing timeout/OOM/absent; per-scanner status,
+  *"0 findings is not proof of safety"*, logged suppressions; `text`/`json` logs + Prometheus
+  metrics (`--metrics`).
+- *false split > false merge* design + a crosswalk derived from real output limit hiding.
+- **Advisory layer opt-in and presentation-only** (byte-identical without `--advice`); remote
+  egress consent-gated (`--advice-allow-egress`) + `--offline`-blocked; only the normalized
+  finding is sent, never source; verify-the-fix never auto-applies; `internal/evals` measures
+  coverage/relevance/fix-rate in CI.
 
-**Gaps prioritários (backlog acionável):**
-- [ ] **R4** Fixar `install.sh` da Anchore (grype/syft) por commit SHA; `pip install
-      --require-hashes` para o Checkov; pinar a versão do `cosign` no `action.yml`.
-- [ ] **R2** Sanitizar/escapar campos textuais (`Title`/`Description`/`Location`) antes do
-      SARIF consumido por UIs de terceiros; adicionar fixtures adversárias.
-- [ ] **R5** Limite de profundidade de descompressão (além do cap de tamanho on-disk).
-- [ ] **R6** Allowlist de host / mirror interno de OSV via env; documentar `--offline`.
-- [ ] **R7** TTL e checksum/assinatura por entrada de cache; `--no-cache` em CI efêmero.
-- [ ] **R9** Assinar/validar crosswalk e baseline customizados; alertar em 0 regras.
-
----
-
-## 21. Checklist de hardening operacional (CI/Docker)
-
-- [ ] Executar `quorum:full` rootless, `--read-only`, `--cap-drop=ALL`, sem `--privileged`.
-- [ ] Impor `--memory`, `--pids-limit` e `tmpfs` em `/tmp` (complementa o cap de alvo/stdout, R5).
-- [ ] Restringir egress do runner a `api.osv.dev` (ou usar `--offline`).
-- [ ] Verificar a imagem com `cosign verify` (default do `action.yml`) e a atestação SLSA/SBOM
-      no consumidor (`gh attestation verify`).
-- [ ] Pinar a imagem por `@sha256` no pipeline, não pela tag `:full` (o `v0` do action é móvel
-      por design e avança a cada release).
-- [ ] Tratar relatórios SARIF (`0o600`) como artefatos restritos; definir retenção/expurgo.
-- [ ] Não persistir `aliases.json` entre jobs não confiáveis (ou `--cache ""`).
-- [ ] Limitar scanners com `--scanners` ao necessário (least functionality / CM-7).
-- [ ] Ajustar `QUORUM_MAX_OUTPUT_BYTES` / `QUORUM_MAX_TARGET_BYTES` só quando um alvo legítimo
-      exigir; manter os defaults (512 MiB / 20 GiB) caso contrário.
-- [ ] Passar chaves de plataforma (ex.: Prisma/Bridgecrew) via `QUORUM_CHECKOV_ARGS`/input
-      `checkov-args` — nunca em log (o `action.yml` não ecoa esses envs).
+**Priority gaps (actionable backlog):**
+- [ ] **R4** Pin the Anchore `install.sh` (grype/syft) by commit SHA; `pip install
+      --require-hashes` for Checkov; pin the `cosign` version in `action.yml`.
+- [ ] **R2** Sanitize/escape textual fields (`Title`/`Description`/`Location`) before SARIF
+      consumed by third-party UIs; add adversarial fixtures.
+- [ ] **R5** Decompression-depth limit (beyond the on-disk size cap).
+- [ ] **R6** Host allowlist / internal OSV mirror via env; document `--offline`.
+- [ ] **R7** Per-entry cache TTL and checksum/signature; `--no-cache` in ephemeral CI.
+- [ ] **R9** Sign/validate custom crosswalk and baseline; alert on 0 rules.
 
 ---
 
-## Premissas
+## 21. Operational hardening checklist (CI/Docker)
 
-- **Versão analisada:** v0.7.4 (revisão 2026-07-04), a partir do código em `main`. Afirmações
-  foram verificadas em `internal/adapter/adapter.go` (`runCmd`, `capWriter`,
-  `redactSecretText`, `extraArgs`), `internal/adapter/{trivy,grype,conftest}.go` e demais
-  adapters (12 no total), `cmd/quorum/scan.go` (`emit`/`runScan`/`validateTargetRef`/
-  `checkTargetSize`), `internal/alias/osv.go` (`vulnIDPattern`/`PathEscape`),
-  `internal/cache/store.go` (`schemaVersion`/`0o600`), `Dockerfile.full`, `action.yml`,
-  `.github/workflows/release.yml` e `DESIGN.md` (§12, §14).
-- O `DESIGN.md` traz a discussão de supply chain em **§12 (CLI & Docker)** e os riscos em
-  **§14 (Riscos e mitigações)**; tratei ambos.
-- Confirmado que **não há** shell intermediário no shell-out (sem `sh -c`); a injeção de
-  comando clássica (R1) está mitigada, e o resíduo de *argument injection* (target iniciando
-  com `-`) também foi fechado por `validateTargetRef`.
-- Os scores DREAD são estimativas qualitativas para priorização, não medições empíricas; a
-  coluna "Estado" reflete o código lido nesta revisão (muitos itens antes "Gap/Parcial" foram
-  promovidos a "Mitigado").
-- Afirmações sobre cosign, SLSA, SBOM, GHCR `:full`/`:slim`, GoReleaser e tag `v0` baseiam-se
-  em `release.yml`, `action.yml` e `Dockerfile.full` lidos diretamente (ver também
-  [Supply Chain](10-infraestrutura.md)).
-- Assume-se que o relatório SARIF pode ser consumido por UIs de terceiros (GitHub code
-  scanning), o que motiva a recomendação remanescente de sanitização de campos textuais (R2).
-- O consenso de MISCONFIG/IaC e K8S_POSTURE apoia-se em crosswalk **derivado de output real**
-  (favorecendo `false split`); RBAC segue single-engine (kubescape RBAC exige contexto de
-  cluster) — documentado como decisão, não como lacuna.
-- Frameworks marcados **N/A** (MASVS, OWASP LLM Top 10, MITRE ATLAS, API REST própria e a
-  maioria do PCI DSS) o são por ausência, respectivamente, de app móvel, de IA/LLM, de ML, de
-  servidor HTTP e de dados de cartão — reavaliar caso o escopo do produto mude (vide "Propostas
-  futuras").
-</content>
-</invoke>
+- [ ] Run `quorum:full` rootless, `--read-only`, `--cap-drop=ALL`, no `--privileged`.
+- [ ] Impose `--memory`, `--pids-limit` and `tmpfs` on `/tmp` (complements the target/stdout cap, R5).
+- [ ] Restrict the runner's egress to `api.osv.dev` (or use `--offline`).
+- [ ] Verify the image with `cosign verify` (the `action.yml` default) and the SLSA/SBOM
+      attestation on the consumer (`gh attestation verify`); verify the knowledge pack too
+      (`gh attestation verify knowledge/owasp/corpus.yaml`).
+- [ ] Pin the image by `@sha256` in the pipeline, not by the `:full` tag (the action's `v0` is
+      moving by design and advances on every release).
+- [ ] Treat SARIF reports (`0o600`) as restricted artifacts; define retention/purging.
+- [ ] Do not persist `aliases.json` between untrusted jobs (or `--cache ""`).
+- [ ] Limit scanners with `--scanners` to what is needed (least functionality / CM-7).
+- [ ] Tune `QUORUM_MAX_OUTPUT_BYTES` / `QUORUM_MAX_TARGET_BYTES` only when a legitimate target
+      requires it; keep the defaults (512 MiB / 20 GiB) otherwise.
+- [ ] Pass platform keys (e.g. Prisma/Bridgecrew) via `QUORUM_CHECKOV_ARGS`/the `checkov-args`
+      input — never in logs (`action.yml` does not echo those envs).
+- [ ] Keep the advisory layer off unless needed; for sensitive targets prefer
+      `--advice-provider=local` and never combine remote advice with `--fix`; pass
+      `QUORUM_ADVICE_API_KEY` via the `advice-api-key` input, never in logs.
+
+---
+
+## Assumptions
+
+- **Analyzed version:** v0.8.3 (revision 2026-07-04), from the code on `main`. Claims were
+  verified in `internal/adapter/adapter.go` (`runCmd`, `capWriter`, `redactSecretText`,
+  `extraArgs`), `internal/adapter/{trivy,grype,conftest}.go` and the remaining adapters (12 in
+  total), `cmd/quorum/scan.go` (`emit`/`runScan`/`validateTargetRef`/`checkTargetSize` + the
+  advisory flag wiring), `internal/alias/osv.go` (`vulnIDPattern`/`PathEscape`),
+  `internal/cache/store.go` (`schemaVersion`/`0o600`), the advisory packages
+  `internal/{enrich,rag,advisor,evals}`, `knowledge/*.yaml` + `knowledge/owasp/corpus.yaml`,
+  `Dockerfile.full`, `action.yml`, `.github/workflows/release.yml` and `DESIGN.md` (§12, §14).
+- `DESIGN.md` carries the supply-chain discussion in **§12 (CLI & Docker)** and the risks in
+  **§14 (Risks and mitigations)**; both were addressed.
+- Confirmed that there is **no** intermediate shell in the shell-out (no `sh -c`); classic
+  command injection (R1) is mitigated, and the *argument injection* residue (a target starting
+  with `-`) was also closed by `validateTargetRef`.
+- The DREAD scores are qualitative estimates for prioritization, not empirical measurements;
+  the "State" column reflects the code read in this revision (many items formerly "Gap/Partial"
+  were promoted to "Mitigated").
+- Claims about cosign, SLSA, SBOM, the attested knowledge pack, GHCR `:full`/`:slim`,
+  GoReleaser and the `v0` tag are based on `release.yml`, `action.yml` and `Dockerfile.full`
+  read directly (see also [Supply Chain](10-infraestrutura.md)).
+- The advisory layer (`--advice`) is assumed **opt-in and off by default** and
+  **presentation-only**: without it the output is byte-identical and no AI runs; it never
+  touches `correlationKey`/`fingerprint`/confidence/aggregated severity/the `fail-on` gate. The
+  remote provider is the only egress path and is consent-gated (`--advice-allow-egress`) and
+  `--offline`-blocked; it sends only the normalized finding, never source. This framing is why
+  the OWASP LLM Top 10 is treated as conditional (§10) rather than flatly N/A.
+- The SARIF report is assumed to be consumable by third-party UIs (GitHub code scanning), which
+  motivates the remaining recommendation to sanitize textual fields (R2).
+- MISCONFIG/IaC and K8S_POSTURE consensus rests on a crosswalk **derived from real output**
+  (favoring `false split`); RBAC stays single-engine (kubescape RBAC needs cluster context) —
+  documented as a decision, not a gap.
+- Frameworks marked **N/A** (MASVS, its own REST API, and most of PCI DSS) are so for lack of,
+  respectively, a mobile app, an HTTP server and cardholder data. MITRE ATLAS and the OWASP LLM
+  Top 10 are N/A for the **deterministic core** and become partially relevant only when the
+  opt-in AI layer is enabled — reassess if the product scope changes (see "Future proposals").

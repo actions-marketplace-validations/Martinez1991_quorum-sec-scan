@@ -1,49 +1,51 @@
-# Observabilidade
+# Observability
 
-O Quorum (`quorum-sec-scan`, v0.7.4) é uma ferramenta **CLI/Docker efêmera**: cada execução nasce com `quorum scan <target>`, roda um pool de scanners em paralelo, emite um relatório e morre. Não há daemon, servidor, banco de dados nem painel — o próprio `root.go` resume a filosofia: *"Built for CI/CD: configure via flags, gate via exit code. No panel, no daemon."* Por isso, a observabilidade do Quorum não segue o modelo de serviço de longa duração (métricas push, tracing distribuído, health checks, dashboards ao vivo). Em vez disso, ela se apoia em sinais de processo: **logs estruturados em stderr (`text` ou `json`)**, **status por scanner**, **exit codes**, um **arquivo de métricas Prometheus opt-in** e o **relatório (SARIF/JSON/XML) como artefato auditável**.
+Quorum (`quorum-sec-scan`, v0.8.3) is an **ephemeral CLI/Docker tool**: every run is born with `quorum scan <target>`, runs a pool of scanners in parallel, emits a report and dies. There is no daemon, server, database or dashboard — `root.go` itself sums up the philosophy: *"Built for CI/CD: configure via flags, gate via exit code. No panel, no daemon."* For that reason, Quorum's observability does not follow the long-running-service model (push metrics, distributed tracing, health checks, live dashboards). Instead, it leans on process signals: **structured logs on stderr (`text` or `json`)**, **per-scanner status**, **exit codes**, an **opt-in Prometheus metrics file** and the **report (SARIF/JSON/XML) as an auditable artifact**.
 
-Este documento descreve com precisão o que existe hoje (as-is), declara explicitamente o que é **N/A** para um CLI efêmero (com justificativa técnica) e oferece **propostas futuras** concretas e claramente separadas do estado atual.
+This document describes precisely what exists today (as-is), explicitly declares what is **N/A** for an ephemeral CLI (with a technical rationale) and offers concrete **future proposals** clearly separated from the current state.
 
-> **Novidade desde a v0.2.3:** os dois recursos que antes eram propostas — `--log-format json` (logs NDJSON em stderr) e `--metrics <arquivo>` (Prometheus textfile) — **agora são reais** e implementados. Eles saíram da §4 (propostas) e passaram a integrar o estado atual (§2.1 e §2.4).
+> **New since v0.2.3:** the two features that were once proposals — `--log-format json` (NDJSON logs on stderr) and `--metrics <file>` (Prometheus textfile) — **are now real** and implemented. They left §4 (proposals) and joined the current state (§2.1 and §2.4).
+
+> **New since v0.7.4:** the opt-in **advisory layer** (`--advice`) adds its own, clearly-scoped telemetry — the `quorum_advice_*` metric series (§2.8) — which is emitted **only** when `--advice` is on. Without `--advice`, the metrics file and every other output are byte-identical to before. The advisory layer is presentation-only and never touches `correlationKey` / `fingerprint` / `confidence` / aggregated severity / the `--fail-on` gate.
 
 ---
 
-## 1. Modelo mental: observabilidade de um CLI efêmero vs. serviço
+## 1. Mental model: observability of an ephemeral CLI vs. a service
 
-A maioria dos pilares clássicos de observabilidade (Logs, Métricas, Traces) pressupõe um processo de longa duração que pode ser raspado (scraped), consultado e correlacionado ao longo do tempo. O Quorum não é esse processo. Ele é um **job batch**: executa em segundos a minutos, normalmente dentro de um step de CI ou de um `docker run`, e termina.
+Most classic observability pillars (Logs, Metrics, Traces) assume a long-running process that can be scraped, queried and correlated over time. Quorum is not that process. It is a **batch job**: it runs in seconds to minutes, usually inside a CI step or a `docker run`, and terminates.
 
 ```mermaid
 flowchart LR
-    subgraph "Serviço de longa duração (NÃO é o Quorum)"
-        S[Processo sempre ativo] --> P[/metrics scrape/]
-        S --> T[traces para coletor]
+    subgraph "Long-running service (NOT Quorum)"
+        S[Always-on process] --> P[/metrics scrape/]
+        S --> T[traces to collector]
         S --> H[/healthz/]
     end
-    subgraph "Quorum: job efêmero"
-        I[quorum scan] --> L[logs em stderr text/json]
-        I --> ST[status por scanner]
+    subgraph "Quorum: ephemeral job"
+        I[quorum scan] --> L[logs on stderr text/json]
+        I --> ST[per-scanner status]
         I --> EC[exit code]
-        I --> MF[arquivo .prom via --metrics]
-        I --> R[relatório SARIF/JSON/XML]
+        I --> MF[.prom file via --metrics]
+        I --> R[SARIF/JSON/XML report]
     end
     L --> CI[CI logs]
     ST --> R
-    EC --> Gate[gate do pipeline]
+    EC --> Gate[pipeline gate]
     MF --> TF[textfile collector / Pushgateway]
-    R --> CS[Code Scanning / artefato]
+    R --> CS[Code Scanning / artifact]
 ```
 
-Consequência prática: a "telemetria" do Quorum é consumida pela **plataforma que o invoca** (runner de CI, orquestrador de jobs, shell), não por um stack de observabilidade próprio. Os sinais são projetados para serem capturados pelos logs do step, pelo upload de artefatos, pela ingestão de SARIF (ex.: GitHub Code Scanning) e — quando `--metrics` é usado — por um coletor textfile ou Pushgateway ao fim do job.
+Practical consequence: Quorum's "telemetry" is consumed by the **platform that invokes it** (CI runner, job orchestrator, shell), not by an observability stack of its own. The signals are designed to be captured by the step logs, by artifact uploads, by SARIF ingestion (e.g. GitHub Code Scanning) and — when `--metrics` is used — by a textfile collector or Pushgateway at the end of the job.
 
 ---
 
-## 2. Estado atual (as-is)
+## 2. Current state (as-is)
 
-### 2.1 Logs estruturados em stderr (`text` ou `json`)
+### 2.1 Structured logs on stderr (`text` or `json`)
 
-Toda a saída de progresso vai para **stderr**, mantendo o **stdout limpo** para o relatório (quando `--output` não é usado, o relatório sai em stdout — separar os streams é o que permite `quorum scan img > report.sarif` sem poluição).
+All progress output goes to **stderr**, keeping **stdout clean** for the report (when `--output` is not used, the report goes to stdout — separating the streams is what allows `quorum scan img > report.sarif` without pollution).
 
-Desde a v0.7.4 o formato do log é selecionável pela flag **`--log-format text|json`** (default `text`). No formato `text` cada evento é prefixado com `[quorum]`; no formato `json` cada evento vira **uma linha JSON (NDJSON)** em stderr. O logger é definido em `cmd/quorum/scan.go` (`runScan`):
+Since v0.7.4 the log format is selectable via the **`--log-format text|json`** flag (default `text`). In `text` format each event is prefixed with `[quorum]`; in `json` format each event becomes **one JSON line (NDJSON)** on stderr. The logger is defined in `cmd/quorum/scan.go` (`runScan`):
 
 ```go
 logf := func(format string, args ...any) {
@@ -64,56 +66,60 @@ logf := func(format string, args ...any) {
 }
 ```
 
-Esse `logf` é injetado no orquestrador via `orchestrator.Options.Logf`, de modo que **CLI e pipeline compartilham o mesmo canal e formato de log**. Um valor inválido de `--log-format` é recusado com erro de uso (`invalid --log-format …`) antes de qualquer scanner rodar.
+This `logf` is injected into the orchestrator via `orchestrator.Options.Logf`, so that **CLI and pipeline share the same log channel and format**. An invalid `--log-format` value is rejected with a usage error (`invalid --log-format …`) before any scanner runs.
 
-Exemplo de saída no formato `json`:
+Example output in `json` format:
 
 ```json
 {"ts":"2026-07-04T10:00:01Z","level":"info","msg":"run  trivy (0.52.2) ..."}
 {"ts":"2026-07-04T10:00:04Z","level":"info","msg":"done trivy: 12 findings in 3.14s"}
 ```
 
-Eventos logados hoje (linhas reais do código; a mesma mensagem é emitida em ambos os formatos, mudando apenas o envelope):
+Events logged today (real lines from the code; the same message is emitted in both formats, only the envelope changes):
 
-| Origem | Evento | Exemplo de mensagem (campo `msg`/texto) |
+| Origin | Event | Example message (`msg` field / text) |
 |---|---|---|
-| `scan.go` | contexto inicial | `target=… type=… crosswalk=N rules (…) offline=false` |
-| `scan.go` | filtragem/supressão | `filtered: N suppressed by baseline (M entries), K below min-severity …` |
-| `scan.go` | métricas gravadas | `metrics written to <path>` |
-| `scan.go` | gate disparado | `gate: found HIGH finding >= --fail-on high → exit 1` |
-| `orchestrator.go` | scanner desconhecido | `warning: unknown scanner "foo" ignored (known: …)` |
-| `orchestrator.go` | skip por não-suporte | `skip <name>: does not support target <type>` |
-| `orchestrator.go` | probe de versão | `skip <name>: version probe timed out after 60s …` |
+| `scan.go` | initial context | `target=… type=… crosswalk=N rules (…) offline=false` |
+| `scan.go` | filtering/suppression | `filtered: N suppressed by baseline (M entries), K below min-severity …` |
+| `scan.go` | metrics written | `metrics written to <path>` |
+| `scan.go` | gate triggered | `gate: found HIGH finding >= --fail-on high → exit 1` |
+| `scan.go` | advisory (Phase 0) | `advice: knowledge=N entries (<dir>) → M findings enriched` |
+| `scan.go` | advisory (RAG) | `advice(rag): corpus=N chunks (…) → M findings gained OWASP references` |
+| `scan.go` | advisory (AI) | `advice(ai): provider=local model=… endpoint=… fix=suggest` |
+| `scan.go` | advisory (AI result) | `advice(ai): N findings gained an AI recommendation (fixes: V verified / P proposed)` |
+| `orchestrator.go` | unknown scanner | `warning: unknown scanner "foo" ignored (known: …)` |
+| `orchestrator.go` | skip for non-support | `skip <name>: does not support target <type>` |
+| `orchestrator.go` | version probe | `skip <name>: version probe timed out after 60s …` |
 | `orchestrator.go` | probe OOM | `skip <name>: version probe killed (likely OOM …)` |
-| `orchestrator.go` | indisponível | `skip <name>: not installed/available` |
-| `orchestrator.go` | início de execução | `run  <name> (<ver>) ...` |
-| `orchestrator.go` | falha de execução | `fail <name>: <erro>` |
-| `orchestrator.go` | conclusão | `done <name>: N findings in <dur>` |
+| `orchestrator.go` | unavailable | `skip <name>: not installed/available` |
+| `orchestrator.go` | run start | `run  <name> (<ver>) ...` |
+| `orchestrator.go` | run failure | `fail <name>: <error>` |
+| `orchestrator.go` | completion | `done <name>: N findings in <dur>` |
 
-**Características e limites (honestos):**
+**Characteristics and limits (honest):**
 
-- No formato `json`, o envelope de cada linha é **minimalista e estável**: apenas `ts` (RFC 3339 UTC), `level` (hoje sempre `"info"`) e `msg` (o texto humano). **Não** há, por evento, campos tipados como `scanner`, `event` ou `durationMs` — esses dados vivem no `msg` livre e no relatório. Ou seja, `--log-format json` torna o stream **facilmente parseável linha a linha**, mas ainda não é um esquema de eventos ricos por campo.
-- No formato `text`, as mensagens têm o prefixo estável `[quorum]` e um formato razoavelmente parseável, porém em **texto livre** — sem chave=valor garantida nem timestamps por linha.
-- **`--quiet` / `-q`** silencia todo o progresso e o summary (controlado por `f.quiet`), **ortogonal ao `--log-format`**: silencia ambos os formatos. Não há um modo `--verbose`/`--debug` com mais granularidade.
-- Não há rotação, sampling ou correlação de log — desnecessário para um processo efêmero; quem persiste é o runner de CI.
+- In `json` format, each line's envelope is **minimal and stable**: only `ts` (RFC 3339 UTC), `level` (today always `"info"`) and `msg` (the human text). There are **no** per-event typed fields such as `scanner`, `event` or `durationMs` — that data lives in the free-form `msg` and in the report. In other words, `--log-format json` makes the stream **easy to parse line by line**, but it is not yet a rich per-field event schema.
+- In `text` format, messages carry the stable `[quorum]` prefix and a reasonably parseable format, but in **free text** — no guaranteed key=value nor per-line timestamps.
+- **`--quiet` / `-q`** silences all progress and the summary (controlled by `f.quiet`), **orthogonal to `--log-format`**: it silences both formats. There is no `--verbose`/`--debug` mode with finer granularity.
+- There is no log rotation, sampling or correlation — unnecessary for an ephemeral process; the CI runner is what persists.
 
-### 2.2 Status por scanner (o sinal central de "rodou de verdade")
+### 2.2 Per-scanner status (the central "it really ran" signal)
 
-O princípio de design *"0 findings is not proof of safety"* exige que o Quorum nunca confunda **"zero vulnerabilidades"** com **"o scanner não rodou"**. Isso é materializado pelo `ScannerRun.Status` (em `internal/orchestrator/orchestrator.go`). Com **12 scanners** disponíveis na v0.7.4 (trivy, grype, checkov, kics, dockle, kubescape, polaris, kube-score, terrascan, tfsec, regula e conftest), esse sinal é ainda mais importante: cada alvo aciona apenas o subconjunto que o suporta, e o status distingue "não se aplica" de "deveria rodar e falhou".
+The design principle *"0 findings is not proof of safety"* requires that Quorum never conflates **"zero vulnerabilities"** with **"the scanner did not run"**. This is materialized by `ScannerRun.Status` (in `internal/orchestrator/orchestrator.go`). With **12 scanners** available in v0.8.3 (trivy, grype, checkov, kics, dockle, kubescape, polaris, kube-score, terrascan, tfsec, regula and conftest), this signal matters even more: each target triggers only the subset that supports it, and the status distinguishes "does not apply" from "should have run and failed".
 
-| Status | Significado | Como é determinado |
+| Status | Meaning | How it is determined |
 |---|---|---|
-| `ran` | rodou e produziu resultado | `a.Run` retornou sem erro |
-| `skipped` | não se aplica ao alvo | `!a.Supports(target)` |
-| `unavailable` | binário ausente, probe estourou (timeout) ou foi morto (OOM) | falha no `a.Version` durante o probe |
-| `error` | rodou mas falhou | `a.Run` retornou erro que não é deadline |
-| `timeout` | excedeu `--timeout` por scanner | `runCtx.Err() == DeadlineExceeded` |
+| `ran` | ran and produced a result | `a.Run` returned without error |
+| `skipped` | does not apply to the target | `!a.Supports(target)` |
+| `unavailable` | binary missing, probe timed out or was killed (OOM) | failure in `a.Version` during the probe |
+| `error` | ran but failed | `a.Run` returned a non-deadline error |
+| `timeout` | exceeded the per-scanner `--timeout` | `runCtx.Err() == DeadlineExceeded` |
 
-O **probe de versão** (`Options.ProbeTime`, default **60s**) é um diagnóstico de observabilidade por si só: ele distingue *timeout* de *killed (OOM)* de *não instalado*, e gera mensagens acionáveis (ex.: "raise the container's memory limit", "scope --scanners"). Ver também a seção de status de scanner em `DESIGN.md` §14.
+The **version probe** (`Options.ProbeTime`, default **60s**) is an observability diagnostic in itself: it distinguishes *timeout* from *killed (OOM)* from *not installed*, and produces actionable messages (e.g. "raise the container's memory limit", "scope --scanners"). See also the scanner-status section in `DESIGN.md` §14.
 
-### 2.3 Summary no terminal
+### 2.3 Terminal summary
 
-Após emitir o relatório, `printSummary` (`scan.go`) escreve em **stderr** um resumo legível por humano (suprimido por `--quiet`). O summary é sempre em texto tabular — ele **não** é afetado por `--log-format` (o `--log-format json` cobre o stream de progresso `logf`, não o bloco de resumo):
+After emitting the report, `printSummary` (`scan.go`) writes a human-readable summary to **stderr** (suppressed by `--quiet`). The summary is always tabular text — it is **not** affected by `--log-format` (`--log-format json` covers the `logf` progress stream, not the summary block):
 
 ```
 ── quorum summary ───────────────────────────
@@ -127,20 +133,20 @@ Após emitir o relatório, `printSummary` (`scan.go`) escreve em **stderr** um r
   note: 0 findings is not proof of safety — see scanner statuses above.
 ```
 
-Sinais embutidos no summary: status + contagem **por scanner**, total pós-consenso, quantos foram **multi-detectados** (`DetectionCount > 1`), distribuição por severidade, e **duração total** (`res.Duration`). A nota final reforça o princípio anti-falso-negativo.
+Signals embedded in the summary: status + count **per scanner**, post-consensus total, how many were **multi-detected** (`DetectionCount > 1`), the severity distribution, and the **total duration** (`res.Duration`). The closing note reinforces the anti-false-negative principle.
 
-### 2.4 Métricas Prometheus via `--metrics <arquivo>` (implementado)
+### 2.4 Prometheus metrics via `--metrics <file>` (implemented)
 
-Fiel ao modelo efêmero, o Quorum **não expõe um endpoint `/metrics`**. Em vez disso, a flag **`--metrics <path>`** (off por default) faz o binário **gravar um arquivo no formato texto do Prometheus** ao fim da execução — pronto para ser coletado pelo `node_exporter --collector.textfile` ou empurrado ao Pushgateway no encerramento do job de CI. Assim a telemetria numérica existe sem servidor nem daemon.
+True to the ephemeral model, Quorum **does not expose a `/metrics` endpoint**. Instead, the **`--metrics <path>`** flag (off by default) makes the binary **write a file in Prometheus text format** at the end of the run — ready to be collected by `node_exporter --collector.textfile` or pushed to a Pushgateway when the CI job wraps up. This way numeric telemetry exists without a server or daemon.
 
-O arquivo é escrito por `writeMetricsFile` (`cmd/quorum/scan.go`), que chama `report.WriteMetrics` (`internal/report/metrics.go`). Detalhes de implementação relevantes:
+The file is written by `writeMetricsFile` (`cmd/quorum/scan.go`), which calls `report.WriteMetrics` (`internal/report/metrics.go`). Relevant implementation details:
 
-- Ordem de execução: o arquivo é gravado **depois** do relatório e do summary e **antes** do gate — portanto o `.prom` é produzido mesmo quando `--fail-on` vai disparar `os.Exit(1)`.
-- Após gravar, um evento `metrics written to <path>` é logado via `logf`.
-- Permissões: **`0644`** (métricas são contagens não sensíveis, pensadas para serem raspadas), diferentemente do relatório, que é `0600` por poder conter detalhe sensível de finding. O caminho passa por `filepath.Clean` e os diretórios intermediários são criados com `os.MkdirAll` (`0755`).
-- Falha ao escrever o arquivo é **fatal para a execução** (`writing metrics: …`), pois o operador pediu explicitamente a telemetria.
+- Execution order: the file is written **after** the report and the summary and **before** the gate — so the `.prom` is produced even when `--fail-on` is about to trigger `os.Exit(1)`.
+- After writing, a `metrics written to <path>` event is logged via `logf`.
+- Permissions: **`0644`** (metrics are non-sensitive counts, meant to be scraped), unlike the report, which is `0600` because it may carry sensitive finding detail. The path goes through `filepath.Clean` and intermediate directories are created with `os.MkdirAll` (`0755`).
+- Failure to write the file is **fatal to the run** (`writing metrics: …`), because the operator explicitly asked for the telemetry.
 
-Exemplo de arquivo `.prom` gerado (rótulos e nomes exatamente como emitidos pelo código):
+Example `.prom` file generated (labels and names exactly as emitted by the code):
 
 ```
 # HELP quorum_scan_duration_seconds Total scan wall-clock time in seconds.
@@ -171,48 +177,88 @@ quorum_findings_total{severity="INFO"} 1
 quorum_multi_detected 7
 ```
 
-Métricas emitidas por `report.WriteMetrics` (todas do tipo **gauge**), com a fonte exata no código:
+Metrics emitted by `report.WriteMetrics` (all of type **gauge**), with the exact source in the code:
 
-| Métrica | Rótulos | Fonte no código |
+| Metric | Labels | Source in the code |
 |---|---|---|
 | `quorum_scan_duration_seconds` | — | `res.Duration.Seconds()` |
-| `quorum_scanner_up` | `scanner`, `status` | `1` se `ScannerRun.Status == "ran"`, senão `0` (um ponto por scanner) |
-| `quorum_scanner_findings` | `scanner` | `ScannerRun.Findings` (findings **brutos, pré-consenso**) |
+| `quorum_scanner_up` | `scanner`, `status` | `1` if `ScannerRun.Status == "ran"`, else `0` (one point per scanner) |
+| `quorum_scanner_findings` | `scanner` | `ScannerRun.Findings` (**raw, pre-consensus** findings) |
 | `quorum_scanner_duration_seconds` | `scanner` | `ScannerRun.Duration.Seconds()` |
 | `quorum_findings_after_consensus` | — | `len(res.Merged)` |
-| `quorum_findings_total` | `severity` | contagem de `res.Merged` por `Severity` (rótulos `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`/`INFO`; `UNKNOWN` não é emitido) |
-| `quorum_multi_detected` | — | quantos `res.Merged` têm `DetectionCount > 1` |
+| `quorum_findings_total` | `severity` | count of `res.Merged` by `Severity` (labels `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`/`INFO`; `UNKNOWN` is not emitted) |
+| `quorum_multi_detected` | — | how many `res.Merged` have `DetectionCount > 1` |
 
-Observações de fidelidade importantes:
+Important fidelity notes:
 
-- O rótulo `severity` usa os valores **em maiúsculas** de `model.Severity` (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`), pois é a serialização literal do enum.
-- Há uma distinção deliberada entre `quorum_scanner_findings` (**bruto, por scanner, antes** do consenso) e `quorum_findings_after_consensus` / `quorum_findings_total` (**depois** do merge de consenso). Não confunda os dois ao montar dashboards.
-- A saúde de cada scanner é exposta como `quorum_scanner_up` (booleano) **mais** o rótulo textual `status`, permitindo tanto `sum(quorum_scanner_up)` quanto o detalhe do motivo (`status="timeout"` etc.).
-- **Não** há métrica dedicada de gate (ex.: `quorum_gate_triggered`); o resultado do gate é observável pelo **exit code** (§2.5) e pelo evento de log `gate: …`.
+- The `severity` label uses the **upper-case** values of `model.Severity` (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`), because it is the literal serialization of the enum.
+- There is a deliberate distinction between `quorum_scanner_findings` (**raw, per scanner, before** consensus) and `quorum_findings_after_consensus` / `quorum_findings_total` (**after** the consensus merge). Do not conflate the two when building dashboards.
+- Each scanner's health is exposed as `quorum_scanner_up` (boolean) **plus** the textual `status` label, allowing both `sum(quorum_scanner_up)` and the detail of the reason (`status="timeout"`, etc.).
+- There is **no** dedicated gate metric (e.g. `quorum_gate_triggered`); the gate outcome is observable through the **exit code** (§2.5) and the `gate: …` log event.
 
-### 2.5 Exit codes como sinal de máquina
+### 2.5 Exit codes as a machine signal
 
-Os exit codes são o sinal primário consumido por pipelines (contrato em `scan.go` e `root.go`):
+Exit codes are the primary signal consumed by pipelines (contract in `scan.go` and `root.go`):
 
-| Código | Significado |
+| Code | Meaning |
 |---|---|
-| `0` | OK — execução concluída e nenhum finding atingiu `--fail-on` |
-| `1` | Gate — algum finding `>=` `--fail-on` disparou (`os.Exit(1)`) |
-| `2` | Erro de uso/runtime |
+| `0` | OK — run completed and no finding reached `--fail-on` |
+| `1` | Gate — some finding `>=` `--fail-on` triggered (`os.Exit(1)`) |
+| `2` | Usage/runtime error |
 
-Esse é o "monitoramento" mais barato e confiável de um job: o pipeline decide passar/falhar lendo um inteiro. Ver [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md) para o detalhamento das flags de gate (`--fail-on`, `--min-severity`).
+This is the cheapest and most reliable "monitoring" of a job: the pipeline decides pass/fail by reading a single integer. See [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md) for the details of the gate flags (`--fail-on`, `--min-severity`).
 
-### 2.6 Relatório como artefato auditável
+### 2.6 Report as an auditable artifact
 
-O relatório é a **trilha de auditoria** persistente de cada execução. Em **SARIF** (formato primário) e **JSON**, o status de cada scanner é embutido no próprio documento — não fica só no log volátil:
+The report is the persistent **audit trail** of each run. In **SARIF** (primary format) and **JSON**, each scanner's status is embedded in the document itself — it does not live only in the volatile log:
 
-- **SARIF** (`internal/report/sarif.go`): a lista de scanners (`scannerSummary` → `name/status/version`) é gravada em `properties.scanners` do `run`; cada resultado carrega `partialFingerprints["quorum/v1"]` (= `Fingerprint = sha256(correlationKey)`), permitindo deduplicação e rastreio estável entre execuções e ferramentas a montante (ex.: GitHub Code Scanning).
-- **JSON** (`internal/report/json.go`): inclui `scanners` (os `ScannerRun`, com `status`, `version`, `findings`, `durationMs`, `error`) e os findings canônicos detalhados.
-- **XML** (`internal/report/xml.go`): expõe `status` por scanner como atributo.
+- **SARIF** (`internal/report/sarif.go`): the scanner list (`scannerSummary` → `name/status/version`) is written to `properties.scanners` of the `run`; each result carries `partialFingerprints["quorum/v1"]` (= `Fingerprint = sha256(correlationKey)`), enabling deduplication and stable tracking across runs and upstream tools (e.g. GitHub Code Scanning).
+- **JSON** (`internal/report/json.go`): includes `scanners` (the `ScannerRun`s, with `status`, `version`, `findings`, `durationMs`, `error`) and the detailed canonical findings.
+- **XML** (`internal/report/xml.go`): exposes per-scanner `status` as an attribute.
 
-Como o relatório carrega **status + versão + duração por scanner + fingerprint determinístico**, ele é auto-suficiente para auditoria post-mortem, mesmo que os logs do runner já tenham expirado. Ver [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md).
+Because the report carries **status + version + duration per scanner + a deterministic fingerprint**, it is self-sufficient for post-mortem auditing, even if the runner's logs have already expired. See [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md).
 
-### 2.7 Mapa dos sinais atuais
+### 2.7 Advisory-layer metrics (only under `--advice`)
+
+When the opt-in advisory layer runs (`--advice`), `report.WriteMetrics` receives a non-nil `*report.AdviceMetrics` and appends a `quorum_advice_*` block to the same `.prom` file. **These series appear only when `--advice` is on**; without it the advice metrics are absent and the whole output is byte-identical. They are strictly observational — the advisory layer is presentation-only and never affects `correlationKey`, `fingerprint`, `confidence`, aggregated severity or the `--fail-on` gate.
+
+- `quorum_advice_enriched` is emitted whenever `--advice` is on (even with the purely deterministic Phase 0/2, no model). Its counts are derived from the merged findings: a finding contributes to `remediation` if it has a `Remediation`, to `references` if it has any `References`, and to `recommendation` if it has an AI `Advice` attachment.
+- `quorum_advice_provider` and `quorum_advice_fix` are emitted **only** when an AI provider was actually used (`--advice-provider=local` or `remote`, i.e. `Provider` is neither empty nor `none`). With Phase 0/2 alone there is only `quorum_advice_enriched`.
+- `quorum_advice_fix` reports the **verify-the-fix** loop: `proposed` is how many patches the model suggested, `verified` is how many survived the re-scan (applied to a temp copy, re-scanned with the same scanner, kept only if the finding is gone and the file still parses). The `verified/proposed` ratio is the verify-the-fix success rate. `--fix` never auto-applies, and it is refused with `--advice-provider=remote` (it would upload source).
+
+Example advisory block appended to the `.prom` file (only with `--advice --advice-provider=local --fix=suggest`):
+
+```
+# HELP quorum_advice_enriched Findings that gained an advisory attachment, by kind.
+# TYPE quorum_advice_enriched gauge
+quorum_advice_enriched{kind="remediation"} 14
+quorum_advice_enriched{kind="references"} 11
+quorum_advice_enriched{kind="recommendation"} 9
+# HELP quorum_advice_provider The AI recommendation provider used (1 = active).
+# TYPE quorum_advice_provider gauge
+quorum_advice_provider{provider="local"} 1
+# HELP quorum_advice_fix AI suggested fixes by verify-the-fix stage.
+# TYPE quorum_advice_fix gauge
+quorum_advice_fix{stage="proposed"} 3
+quorum_advice_fix{stage="verified"} 2
+```
+
+Advisory metrics emitted by `report.WriteMetrics` (all **gauge**), with the exact source in the code:
+
+| Metric | Labels | Emitted when | Source in the code |
+|---|---|---|---|
+| `quorum_advice_enriched` | `kind` = `remediation` \| `references` \| `recommendation` | `--advice` on | count of `res.Merged` with a `Remediation` / non-empty `References` / an `Advice` attachment |
+| `quorum_advice_provider` | `provider` = `local` \| `remote` | AI provider used | constant `1` for the active provider (`AdviceMetrics.Provider`) |
+| `quorum_advice_fix` | `stage` = `proposed` \| `verified` | AI provider used | `AdviceMetrics.FixProposed` / `AdviceMetrics.FixVerified` (the verify-the-fix rate) |
+
+Fidelity notes:
+
+- The advisory block is appended **after** `quorum_multi_detected`; it does not change any of the core metrics above it. A consumer that predates the advisory layer keeps working unchanged.
+- `quorum_advice_provider` is a single point (value `1`) for the provider actually used — it is a presence marker, not a count.
+- Every AI attachment is labeled **"AI-generated, advisory only"** in the report; the metrics simply count how many findings carry each kind of attachment. If the model is unreachable the run degrades gracefully — the report ships without AI advice, the counters stay at `0`, and the scan never fails because of the advisory layer.
+- The AI recommendation is reproducible (`temperature=0` + an on-disk cache keyed by `fingerprint+provider+model`), so repeated runs over the same findings produce stable advice counts.
+
+### 2.8 Map of current signals
 
 ```mermaid
 flowchart TD
@@ -220,51 +266,53 @@ flowchart TD
     Orq -->|Logf text/json| Stderr["stderr: [quorum] … / NDJSON"]
     Orq --> Runs["ScannerRun{status,version,findings,duration,error}"]
     Runs --> Sum[printSummary → stderr]
-    Runs --> Met["--metrics → arquivo .prom (0644)"]
-    Runs --> Rep[relatório SARIF/JSON/XML]
+    Runs --> Met["--metrics → .prom file (0644)"]
+    Runs --> Rep[SARIF/JSON/XML report]
+    Adv["--advice (opt-in)"] -.->|AdviceMetrics| Met
+    Adv -.-> Rep
     Run --> Exit[exit code 0/1/2]
     Met --> TF[textfile collector / Pushgateway]
-    Rep --> Art[artefato / Code Scanning]
-    Stderr --> CILogs[logs do runner de CI]
+    Rep --> Art[artifact / Code Scanning]
+    Stderr --> CILogs[CI runner logs]
 ```
 
 ---
 
-## 3. O que é N/A (e por quê)
+## 3. What is N/A (and why)
 
-Para um binário/contêiner efêmero que termina em segundos, os pilares abaixo **não se aplicam ao runtime do Quorum**. Declaramos N/A com justificativa técnica; onde já existe uma saída equivalente compatível com o modelo efêmero (ex.: `--metrics` textfile), isso é apontado.
+For an ephemeral binary/container that terminates in seconds, the pillars below **do not apply to Quorum's runtime**. We declare N/A with a technical rationale; where an equivalent output compatible with the ephemeral model already exists (e.g. `--metrics` textfile), that is pointed out.
 
-| Pilar | Status | Justificativa técnica |
+| Pillar | Status | Technical rationale |
 |---|---|---|
-| **Endpoint de métricas raspável (`/metrics` HTTP scrape)** | **N/A (runtime)** — mas ver §2.4 | Não há processo persistente para expor `/metrics` nem para ser raspado; o ciclo de vida (segundos) é mais curto que um intervalo típico de scrape. **A exportação numérica existe**, porém, via `--metrics <arquivo>` no formato textfile (coletado por `node_exporter`/Pushgateway). |
-| **Tracing distribuído (OpenTelemetry traces)** | **N/A (runtime)** | Execução local, single-process, fan-out em goroutines dentro do mesmo processo. Não há saltos de rede entre serviços para correlacionar. |
-| **Endpoint de Health check (`/healthz`, readiness/liveness)** | **N/A** | Não há servidor para checar saúde. O análogo de "health" é o **exit code**, o **status por scanner** e a métrica `quorum_scanner_up`. `list-scanners` serve como verificação de capacidade. |
-| **Dashboards ao vivo (Grafana)** | **N/A (runtime)** | Sem série temporal emitida em tempo real. A visualização de tendência é responsabilidade da plataforma que ingere o SARIF ou o textfile de métricas. |
-| **Alertas (Alertmanager/PagerDuty)** | **N/A (runtime)** | O alerta nativo é o gate por exit code (`--fail-on`) interpretado pelo CI. Regras de alerta podem ser montadas sobre as métricas `--metrics` no Prometheus, mas não são internas ao Quorum. |
-| **Log aggregation própria (ELK/Loki)** | **N/A** | O Quorum escreve em stderr (`text` ou `json`); a agregação é delegada ao runner. `--log-format json` facilita a ingestão, mas reimplementar shippers de log seria reinventar a plataforma hospedeira. |
-| **APM / profiling contínuo** | **N/A** | Sem processo vivo para perfilar continuamente; profiling pontual é tarefa de desenvolvimento (`go test -bench`, `pprof` ad hoc), não de produção. |
+| **Scrapable metrics endpoint (`/metrics` HTTP scrape)** | **N/A (runtime)** — but see §2.4 | There is no persistent process to expose `/metrics` nor to be scraped; the lifecycle (seconds) is shorter than a typical scrape interval. **Numeric export does exist**, however, via `--metrics <file>` in textfile format (collected by `node_exporter`/Pushgateway). |
+| **Distributed tracing (OpenTelemetry traces)** | **N/A (runtime)** | Local, single-process execution, fan-out in goroutines within the same process. There are no network hops between services to correlate. |
+| **Health-check endpoint (`/healthz`, readiness/liveness)** | **N/A** | There is no server to health-check. The "health" analog is the **exit code**, the **per-scanner status** and the `quorum_scanner_up` metric. `list-scanners` serves as a capability check. |
+| **Live dashboards (Grafana)** | **N/A (runtime)** | No time series emitted in real time. Trend visualization is the responsibility of the platform that ingests the SARIF or the metrics textfile. |
+| **Alerting (Alertmanager/PagerDuty)** | **N/A (runtime)** | The native alert is the exit-code gate (`--fail-on`) interpreted by CI. Alert rules can be built on top of the `--metrics` series in Prometheus, but they are not internal to Quorum. |
+| **Own log aggregation (ELK/Loki)** | **N/A** | Quorum writes to stderr (`text` or `json`); aggregation is delegated to the runner. `--log-format json` eases ingestion, but reimplementing log shippers would reinvent the host platform. |
+| **APM / continuous profiling** | **N/A** | No live process to profile continuously; one-off profiling is a development task (`go test -bench`, ad-hoc `pprof`), not a production concern. |
 
-> Importante: N/A significa "não aplicável ao modelo de execução atual", **não** "impossível". A §2.4 já mostra como exportar métricas sem virar serviço; a §4 detalha as evoluções ainda não implementadas.
+> Important: N/A means "not applicable to the current execution model", **not** "impossible". §2.4 already shows how to export metrics without becoming a service; §4 details the evolutions not yet implemented.
 
 ---
 
-## 4. Propostas futuras (NÃO implementado)
+## 4. Future proposals (NOT implemented)
 
-> Tudo nesta seção é **proposta**, claramente separada do estado atual. Nada abaixo existe no código hoje. São desenhos de evolução compatíveis com a natureza efêmera e CLI-first do Quorum (princípio: telemetria **opt-in**, sem daemon).
+> Everything in this section is a **proposal**, clearly separated from the current state. Nothing below exists in the code today. They are evolution designs compatible with Quorum's ephemeral, CLI-first nature (principle: **opt-in** telemetry, no daemon).
 >
-> **Graduaram para o estado atual (§2):** os antigos `--log-format json` (agora §2.1) e `--metrics <arquivo>` (agora §2.4). Foram implementados na v0.7.4 e por isso saíram desta lista.
+> **Graduated to the current state (§2):** the former `--log-format json` (now §2.1), `--metrics <file>` (now §2.4) and the advisory-layer metrics (now §2.7). They were implemented and therefore left this list.
 
-### 4.1 OpenTelemetry para o pipeline (spans opt-in via OTLP)
+### 4.1 OpenTelemetry for the pipeline (opt-in spans via OTLP)
 
-Mesmo sendo single-process, o pipeline `scan → normalize → resolve aliases → correlate → score → report` tem fases bem definidas e o fan-out de scanners é naturalmente um conjunto de spans irmãos. Uma exportação **opt-in** via OTLP (ativada por env vars OTel padrão e `--otel`) permitiria correlacionar uma execução de Quorum com o trace do pipeline de CI que a invocou (via `traceparent` herdado).
+Even though it is single-process, the pipeline `scan → normalize → resolve aliases → correlate → score → report` has well-defined phases and the scanner fan-out is naturally a set of sibling spans. An **opt-in** export via OTLP (enabled by standard OTel env vars and `--otel`) would let a Quorum run be correlated with the trace of the CI pipeline that invoked it (via an inherited `traceparent`).
 
-- [ ] Flag `--otel` + honrar `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `traceparent`.
-- [ ] Span raiz `quorum.scan`; spans filhos por scanner (`runOne`) e por fase do correlator.
-- [ ] Exportar no shutdown (flush síncrono — processo efêmero não pode confiar em batch assíncrono).
+- [ ] Flag `--otel` + honor `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `traceparent`.
+- [ ] Root span `quorum.scan`; child spans per scanner (`runOne`) and per correlator phase.
+- [ ] Export on shutdown (synchronous flush — an ephemeral process cannot rely on async batching).
 
 ```mermaid
 gantt
-    title Trace proposto de um quorum scan (spans)
+    title Proposed trace of a quorum scan (spans)
     dateFormat X
     axisFormat %S
     section scan
@@ -273,68 +321,70 @@ gantt
     trivy.run              :0, 4
     grype.run              :0, 5
     checkov.probe (OOM)    :0, 1
-    section pós
+    section post
     correlate+alias        :5, 7
     consensus.score        :7, 8
     report.write           :8, 9
 ```
 
-### 4.2 Dashboards de tendência via SARIF (sem servidor)
+### 4.2 Trend dashboards via SARIF (no server)
 
-A análise de tendência (findings ao longo do tempo, MTTR, taxa de multi-detecção) deve ser delegada à plataforma que **ingere o SARIF** — tipicamente **GitHub Code Scanning**, que já oferece histórico, gráficos e alertas a partir dos `partialFingerprints["quorum/v1"]`. Alternativamente, as métricas do arquivo `--metrics` podem alimentar um Prometheus/Grafana externo. O Quorum não precisa de Grafana próprio.
+Trend analysis (findings over time, MTTR, multi-detection rate) should be delegated to the platform that **ingests the SARIF** — typically **GitHub Code Scanning**, which already offers history, charts and alerts from the `partialFingerprints["quorum/v1"]`. Alternatively, the metrics from the `--metrics` file can feed an external Prometheus/Grafana. Quorum does not need a Grafana of its own.
 
-- [ ] Documentar o fluxo `quorum scan -f sarif` → `upload-sarif` → Code Scanning como o caminho de tendência recomendado.
-- [ ] (Opcional) job de relatório que coleta os arquivos `--metrics` de várias execuções e plota tendências no Prometheus.
-- [ ] Garantir estabilidade do fingerprint entre versões (já é `sha256(correlationKey)`).
+- [ ] Document the `quorum scan -f sarif` → `upload-sarif` → Code Scanning flow as the recommended trend path.
+- [ ] (Optional) a reporting job that collects the `--metrics` files from several runs and plots trends in Prometheus.
+- [ ] Guarantee fingerprint stability across versions (already `sha256(correlationKey)`).
 
-### 4.3 "Alertas" opt-in pós-execução
+### 4.3 Opt-in post-run "alerts"
 
-Manter o gate por exit code como mecanismo primário, e oferecer um **hook de notificação opcional** (ex.: `--notify-webhook <url>` enviando o summary JSON), executado **apenas no fim** do processo. Sem polling, sem daemon.
+Keep the exit-code gate as the primary mechanism, and offer an **optional notification hook** (e.g. `--notify-webhook <url>` sending the summary JSON), executed **only at the end** of the process. No polling, no daemon.
 
-- [ ] Flag `--notify-webhook` (off por default; respeita `--offline`).
-- [ ] Payload = summary estruturado (severidades, status por scanner, gate).
-- [ ] Falha de envio é não-fatal (degradação graciosa, como o alias OSV).
+- [ ] Flag `--notify-webhook` (off by default; respects `--offline`).
+- [ ] Payload = structured summary (severities, per-scanner status, gate).
+- [ ] Send failure is non-fatal (graceful degradation, like the OSV alias).
 
-### 4.4 Resumo das propostas
+### 4.4 Proposal summary
 
-| Recurso | Flag/mecanismo | Compatível com efêmero? | Situação |
+| Feature | Flag/mechanism | Ephemeral-compatible? | Status |
 |---|---|---|---|
-| Logs JSON | `--log-format json` | Sim (stderr) | **Implementado (§2.1)** |
-| Métricas textfile | `--metrics <path>` | Sim (arquivo, sem servidor) | **Implementado (§2.4)** |
-| OTel pipeline | `--otel` + env OTLP | Sim (flush no shutdown) | Proposta (§4.1) |
-| Tendência SARIF | Code Scanning / Prometheus | Sim (delegado) | Proposta (§4.2) |
-| Webhook | `--notify-webhook` | Sim (one-shot) | Proposta (§4.3) |
+| JSON logs | `--log-format json` | Yes (stderr) | **Implemented (§2.1)** |
+| Textfile metrics | `--metrics <path>` | Yes (file, no server) | **Implemented (§2.4)** |
+| Advisory metrics | `--advice` → `quorum_advice_*` | Yes (same textfile) | **Implemented (§2.7)** |
+| OTel pipeline | `--otel` + OTLP env | Yes (flush on shutdown) | Proposal (§4.1) |
+| SARIF trend | Code Scanning / Prometheus | Yes (delegated) | Proposal (§4.2) |
+| Webhook | `--notify-webhook` | Yes (one-shot) | Proposal (§4.3) |
 
 ---
 
-## 5. Como observar o Quorum hoje (guia prático)
+## 5. How to observe Quorum today (practical guide)
 
-Checklist para integrar a observabilidade existente num pipeline:
+Checklist to integrate the existing observability into a pipeline:
 
-- [ ] **Capture stdout e stderr separadamente.** Direcione o relatório com `-o report.sarif` e deixe os logs `[quorum]`/NDJSON em stderr para o runner.
-- [ ] **Escolha o formato de log** conforme o consumidor: `--log-format text` para leitura humana, `--log-format json` quando um agregador (Loki/ELK/CloudWatch) for parsear o stream linha a linha.
-- [ ] **Use `--fail-on`** para que o exit code seja seu sinal de alerta primário (gate).
-- [ ] **Ative `--metrics quorum.prom`** se você tem um `node_exporter` textfile collector ou Pushgateway — o arquivo `.prom` é gravado mesmo quando o gate falha, então não perca a telemetria em builds vermelhos.
-- [ ] **Faça upload do relatório como artefato** (e/ou ingira o SARIF no Code Scanning) — é sua trilha de auditoria durável.
-- [ ] **Inspecione o status por scanner** (`quorum_scanner_up`, coluna do summary, `properties.scanners`), não só a contagem de findings: um `unavailable`/`timeout`/`error` significa cobertura reduzida, não ausência de risco.
-- [ ] **Não confunda `quorum_scanner_findings` (bruto) com `quorum_findings_after_consensus`/`quorum_findings_total` (pós-consenso)** ao montar dashboards.
-- [ ] **Não use `--quiet` em CI** a menos que você já persista o relatório JSON/SARIF (e/ou o `.prom`) — `--quiet` remove o summary e o progresso em ambos os formatos.
-- [ ] **Trate exit code `2` como falha de infraestrutura** (uso/runtime), distinta do gate `1`.
-- [ ] **Em ambientes com pouca memória**, observe as mensagens de probe (OOM/timeout) e ajuste memória ou `--scanners`.
+- [ ] **Capture stdout and stderr separately.** Route the report with `-o report.sarif` and leave the `[quorum]`/NDJSON logs on stderr for the runner.
+- [ ] **Choose the log format** according to the consumer: `--log-format text` for human reading, `--log-format json` when an aggregator (Loki/ELK/CloudWatch) will parse the stream line by line.
+- [ ] **Use `--fail-on`** so that the exit code is your primary alert signal (gate).
+- [ ] **Enable `--metrics quorum.prom`** if you have a `node_exporter` textfile collector or a Pushgateway — the `.prom` file is written even when the gate fails, so you never lose telemetry on red builds.
+- [ ] **If you use `--advice`**, watch the `quorum_advice_*` series: `quorum_advice_enriched` for coverage of remediation/references/recommendation, and — with an AI provider — the `verified/proposed` ratio of `quorum_advice_fix` as the verify-the-fix success rate. Remember they are absent without `--advice` and never affect the gate.
+- [ ] **Upload the report as an artifact** (and/or ingest the SARIF into Code Scanning) — it is your durable audit trail.
+- [ ] **Inspect the per-scanner status** (`quorum_scanner_up`, the summary column, `properties.scanners`), not just the finding count: an `unavailable`/`timeout`/`error` means reduced coverage, not absence of risk.
+- [ ] **Do not conflate `quorum_scanner_findings` (raw) with `quorum_findings_after_consensus`/`quorum_findings_total` (post-consensus)** when building dashboards.
+- [ ] **Do not use `--quiet` in CI** unless you already persist the JSON/SARIF report (and/or the `.prom`) — `--quiet` removes the summary and progress in both formats.
+- [ ] **Treat exit code `2` as an infrastructure failure** (usage/runtime), distinct from the `1` gate.
+- [ ] **In low-memory environments**, watch the probe messages (OOM/timeout) and adjust memory or `--scanners`.
 
-Exemplo (GitHub Actions, conceitual):
+Example (GitHub Actions, conceptual):
 
 ```yaml
 - name: Quorum scan
   run: >
     quorum scan . -f sarif -o quorum.sarif
     --fail-on high --log-format json --metrics quorum.prom
-  # exit 1 => gate; exit 2 => erro de runtime
+  # exit 1 => gate; exit 2 => runtime error
 - name: Upload SARIF
   if: always()
   uses: github/codeql-action/upload-sarif@v3
   with: { sarif_file: quorum.sarif }
-- name: Upload raw report + metrics (auditoria/telemetria)
+- name: Upload raw report + metrics (audit/telemetry)
   if: always()
   uses: actions/upload-artifact@v4
   with: { name: quorum-report, path: "quorum.sarif\nquorum.prom" }
@@ -342,24 +392,26 @@ Exemplo (GitHub Actions, conceitual):
 
 ---
 
-## 6. Referências cruzadas
+## 6. Cross-references
 
-- [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md) — flags (`--metrics`, `--log-format`, `--fail-on`, `--min-severity`), gating e exit codes.
-- [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md) — estrutura do SARIF, `partialFingerprints`, scanners no `properties`.
-- `DESIGN.md` §14 (status de scanner) e §6 (matriz de correlação/consenso).
-- Código: `cmd/quorum/scan.go` (`logf` com `--log-format`, `printSummary`, `writeMetricsFile`, exit codes), `internal/report/metrics.go` (`WriteMetrics`), `internal/orchestrator/orchestrator.go` (`ScannerRun`, probe, status), `internal/report/sarif.go` (`scannerSummary`, fingerprints).
+- [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md) — flags (`--metrics`, `--log-format`, `--fail-on`, `--min-severity`, `--advice*`, `--fix`), gating and exit codes.
+- [06-interfaces-cli-e-formatos.md](06-interfaces-cli-e-formatos.md) — SARIF structure, `partialFingerprints`, scanners in `properties`.
+- [13-ia.md](13-ia.md) — honest framing of the AI/advisory layer (the core has no AI; the local/remote advisory layer is opt-in and off by default).
+- `DESIGN.md` §14 (scanner status) and §6 (correlation/consensus matrix).
+- Code: `cmd/quorum/scan.go` (`logf` with `--log-format`, `printSummary`, `writeMetricsFile`, advisory wiring, exit codes), `internal/report/metrics.go` (`WriteMetrics`, `AdviceMetrics`), `internal/orchestrator/orchestrator.go` (`ScannerRun`, probe, status), `internal/report/sarif.go` (`scannerSummary`, fingerprints).
 
 ---
 
-## Premissas
+## Assumptions
 
-- **Versão de referência:** v0.7.4 (revisão 2026-07-04); afirmações verificadas em `cmd/quorum/scan.go`, `internal/report/metrics.go`, `cmd/quorum/root.go`, `internal/orchestrator/orchestrator.go` e `internal/report/sarif.go` no estado atual do repositório.
-- **`--log-format json`** produz um envelope **minimalista e estável** por linha (`ts`, `level`, `msg`), com `level` hoje sempre `"info"`; **não** assumi campos tipados adicionais (`scanner`, `event`, `durationMs`) que não existem no struct atual.
-- **`--metrics`** grava um arquivo Prometheus textfile com permissão `0644`; os nomes e rótulos de métrica foram copiados literalmente de `internal/report/metrics.go` (incluindo `severity` em **maiúsculas** e a ausência de um `quorum_gate_triggered`). Assumi que `UNKNOWN` não é emitido porque o loop de severidade em `WriteMetrics` não o inclui.
-- Assumi que o consumidor de telemetria é a **plataforma invocadora** (runner de CI, `docker run`, shell) ou um coletor externo (textfile/Pushgateway), pois o Quorum não possui stack de observabilidade próprio.
-- O nome dos campos no SARIF (`properties.scanners`, `partialFingerprints["quorum/v1"]`) e no JSON (`scanners`, `durationMs`) foi tirado do código; mudanças futuras de schema podem alterá-los.
-- As flags restantes na §4 (`--otel`, `--notify-webhook`) são **hipotéticas**; nenhuma existe hoje e os nomes são sugestões de design, não compromissos.
-- Os exemplos de saída (summary, `.prom`, NDJSON) são ilustrativos; valores numéricos não vêm de uma execução real.
-- O default do probe de versão é **60s** (`defaultProbeTime`) e o `--timeout` por scanner é **5m**, conforme o código; assumi que esses são os defaults efetivos quando `Options.ProbeTime`/`PerScannerTime` não são sobrescritos.
+- **Reference version:** v0.8.3 (revision 2026-07-04); claims verified in `cmd/quorum/scan.go`, `internal/report/metrics.go`, `cmd/quorum/root.go`, `internal/orchestrator/orchestrator.go` and `internal/report/sarif.go` in the current state of the repository.
+- **`--log-format json`** produces a **minimal and stable** envelope per line (`ts`, `level`, `msg`), with `level` today always `"info"`; I did **not** assume additional typed fields (`scanner`, `event`, `durationMs`) that do not exist in the current struct.
+- **`--metrics`** writes a Prometheus textfile with permission `0644`; the metric names and labels were copied literally from `internal/report/metrics.go` (including `severity` in **upper case** and the absence of a `quorum_gate_triggered`). I assume `UNKNOWN` is not emitted because the severity loop in `WriteMetrics` does not include it.
+- **The `quorum_advice_*` series** are emitted **only** when `--advice` ran (`WriteMetrics` receives a non-nil `*AdviceMetrics`); `quorum_advice_provider` and `quorum_advice_fix` require an actual AI provider (`local`/`remote`, not `none`). Names and labels (`kind`, `provider`, `stage`) were copied literally from `internal/report/metrics.go`. Without `--advice` the output is byte-identical.
+- I assume the telemetry consumer is the **invoking platform** (CI runner, `docker run`, shell) or an external collector (textfile/Pushgateway), since Quorum has no observability stack of its own.
+- The field names in SARIF (`properties.scanners`, `partialFingerprints["quorum/v1"]`) and in JSON (`scanners`, `durationMs`) were taken from the code; future schema changes may alter them.
+- The remaining flags in §4 (`--otel`, `--notify-webhook`) are **hypothetical**; none exists today and the names are design suggestions, not commitments.
+- The output examples (summary, `.prom`, NDJSON, advisory block) are illustrative; numeric values do not come from a real run.
+- The version-probe default is **60s** (`defaultProbeTime`) and the per-scanner `--timeout` is **5m**, per the code; I assume these are the effective defaults when `Options.ProbeTime`/`PerScannerTime` are not overridden.
 </content>
 </invoke>

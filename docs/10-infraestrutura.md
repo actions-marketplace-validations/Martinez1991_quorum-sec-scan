@@ -1,426 +1,469 @@
-# Infraestrutura
+# Infrastructure
 
-> Documento de referência da infraestrutura do **Quorum** (`quorum-sec-scan`), v0.7.4.
-> Revisão: 2026-07-04. Escrito em pt-BR, padrão enterprise.
+> Reference document for the infrastructure of **Quorum** (`quorum-sec-scan`), v0.8.3.
+> Revision: 2026-07-04. Written in English (primary language of the site), enterprise standard.
 
-O Quorum é uma ferramenta **CLI/Docker** de _consensus security scanning_. Ele **não possui
-infraestrutura de runtime própria**: não há serviço hospedado, cluster, banco de dados, fila,
-load balancer ou API exposta. O produto executa **na máquina/pipeline do consumidor** — um
-runner de CI, uma estação de trabalho de desenvolvedor ou um job de orquestração — e termina
-o processo ao final da varredura. Toda a "infraestrutura" do projeto, portanto, é **infra de
-_build_ e _distribuição_** (a cadeia de fornecimento de software, _supply chain_), não de
-operação contínua.
+Quorum is a **CLI/Docker** _consensus security scanning_ tool. It **has no runtime
+infrastructure of its own**: there is no hosted service, cluster, database, queue,
+load balancer or exposed API. The product runs **on the consumer's machine/pipeline** — a
+CI runner, a developer workstation or an orchestration job — and terminates the process at
+the end of the scan. All of the project's "infrastructure" is therefore **build and
+distribution infra** (the software supply chain), not continuous operation.
 
-Este documento descreve a infra **real** (imagens Docker, registry GHCR, GitHub Actions como
-plataforma de build, distribuição de binários e a postura de _supply chain_), e declara
-explicitamente como **N/A** os componentes clássicos de infraestrutura de runtime que não se
-aplicam a este modelo de produto.
+This document describes the **real** infra (Docker images, GHCR registry, GitHub Actions as
+the build platform, native binary distribution and the supply-chain posture), and explicitly
+declares as **N/A** the classic runtime-infrastructure components that do not apply to this
+product model.
 
-> Nota importante: o Quorum **escaneia** alvos Kubernetes e IaC (Terraform, CloudFormation,
-> manifestos K8s, Dockerfiles etc.). Isso é **capacidade de produto**, não infraestrutura de
-> runtime do Quorum. Não confunda "o Quorum analisa K8s" com "o Quorum roda em K8s".
+> Important note: Quorum **scans** Kubernetes and IaC targets (Terraform, CloudFormation,
+> K8s manifests, Dockerfiles, etc.). That is **product capability**, not Quorum's runtime
+> infrastructure. Do not conflate "Quorum analyzes K8s" with "Quorum runs on K8s".
 
 ---
 
-## 1. Modelo de implantação
+## 1. Deployment model
 
 ```mermaid
 flowchart LR
-    subgraph build["Plataforma de BUILD (Quorum CI)"]
+    subgraph build["BUILD platform (Quorum CI)"]
         GHA["GitHub Actions<br/>release.yml"]
         GR["GoReleaser"]
         BX["Docker Buildx + QEMU"]
     end
 
-    subgraph dist["DISTRIBUIÇÃO (artefatos assinados)"]
+    subgraph dist["DISTRIBUTION (signed artifacts)"]
         GHCR[("GHCR<br/>ghcr.io/martinez1991/<br/>quorum-sec-scan")]
-        REL[("GitHub Releases<br/>binários + checksums")]
+        REL[("GitHub Releases<br/>binaries + checksums")]
     end
 
-    subgraph runtime["RUNTIME (ambiente do CONSUMIDOR)"]
-        CI["Runner de CI<br/>(GitHub/GitLab/etc.)"]
-        DEV["Estação dev<br/>(Linux/macOS/Win)"]
+    subgraph runtime["RUNTIME (CONSUMER environment)"]
+        CI["CI runner<br/>(GitHub/GitLab/etc.)"]
+        DEV["Dev workstation<br/>(Linux/macOS/Win)"]
     end
 
     GHA --> BX --> GHCR
     GHA --> GR --> REL
     GHCR -. docker pull .-> CI
     GHCR -. docker pull .-> DEV
-    REL  -. download binário .-> CI
-    REL  -. download binário .-> DEV
+    REL  -. binary download .-> CI
+    REL  -. binary download .-> DEV
 ```
 
-| Camada | Quem é dono | O que existe | Observação |
+| Layer | Owner | What exists | Note |
 |---|---|---|---|
-| **Build** | Projeto Quorum | GitHub Actions, GoReleaser, Buildx | Efêmero; runners `ubuntu-latest` |
-| **Distribuição** | Projeto Quorum | GHCR (imagens), GitHub Releases (binários) | Artefatos imutáveis e assinados |
-| **Runtime** | **Consumidor** | Nenhum recurso provisionado pelo Quorum | Processo de vida curta |
+| **Build** | Quorum project | GitHub Actions, GoReleaser, Buildx | Ephemeral; `ubuntu-latest` runners |
+| **Distribution** | Quorum project | GHCR (images), GitHub Releases (binaries) | Immutable, signed artifacts |
+| **Runtime** | **Consumer** | No resource provisioned by Quorum | Short-lived process |
 
 ---
 
-## 2. Infraestrutura de RUNTIME — N/A (declarações)
+## 2. RUNTIME infrastructure — N/A (declarations)
 
-O Quorum não opera nenhum dos componentes abaixo. Cada item é declarado **N/A** com a
-justificativa técnica.
+Quorum operates none of the components below. Each item is declared **N/A** with a technical
+justification.
 
-| Componente | Status | Justificativa |
+| Component | Status | Justification |
 |---|---|---|
-| **Cloud (AWS/GCP/Azure)** | **N/A** | Não há serviço hospedado. O binário/imagem roda no ambiente do consumidor. |
-| **Kubernetes (runtime próprio)** | **N/A** | O Quorum é um processo CLI de vida curta; não há Deployment, Pod ou Operator do produto. (Ele _escaneia_ manifestos/clusters K8s — isso é função de produto.) |
-| **Ingress / Gateway** | **N/A** | Não há serviço HTTP de entrada — não existe API REST nem frontend. |
-| **Load Balancer** | **N/A** | Não há tráfego de requisições a balancear; execução é monoprocesso. |
-| **CDN** | **N/A** | Distribuição de artefatos delegada ao GHCR/GitHub Releases (que já têm sua própria borda). O projeto não opera CDN. |
-| **WAF** | **N/A** | Sem superfície HTTP exposta a proteger. |
-| **Banco de dados relacional** | **N/A** | Estado é efêmero; correlação/consenso acontecem em memória por execução. Único "estado" persistido é cache local de aliases em `~/.cache/quorum/aliases.json` (arquivo com perm `0600` e `schemaVersion`, não DB). |
-| **Fila / mensageria** | **N/A** | Fan-out de scanners é via goroutines no mesmo processo (orchestrator), não broker externo. |
-| **Autenticação / IAM de runtime** | **N/A** | Não há contas de usuário nem API protegida. |
-| **Observabilidade de runtime (APM/metrics/tracing)** | **N/A** | Sem serviço de longa duração; diagnóstico é via logs em `stderr` (com `--log-format text\|json`) e status por scanner (`ran/skipped/unavailable/error/timeout`). O flag `--metrics <arquivo>` emite um _textfile_ Prometheus por execução — para _scrape_ pelo node_exporter do consumidor, não um endpoint próprio. |
-| **Secrets de runtime** | **N/A** | A execução normal não requer segredos. OSV.dev é consultado sem credencial; `--offline` desativa. Ver §8. |
+| **Cloud (AWS/GCP/Azure)** | **N/A** | There is no hosted service. The binary/image runs in the consumer's environment. |
+| **Kubernetes (its own runtime)** | **N/A** | Quorum is a short-lived CLI process; there is no product Deployment, Pod or Operator. (It _scans_ K8s manifests/clusters — that is a product function.) |
+| **Ingress / Gateway** | **N/A** | There is no inbound HTTP service — no REST API and no frontend. |
+| **Load Balancer** | **N/A** | There is no request traffic to balance; execution is single-process. |
+| **CDN** | **N/A** | Artifact distribution is delegated to GHCR/GitHub Releases (which already have their own edge). The project operates no CDN. |
+| **WAF** | **N/A** | No exposed HTTP surface to protect. |
+| **Relational database** | **N/A** | State is ephemeral; correlation/consensus happen in memory per run. The only persisted "state" is a local alias cache at `~/.cache/quorum/aliases.json` (a file with `0600` perms and a `schemaVersion`, not a DB). |
+| **Queue / messaging** | **N/A** | Scanner fan-out is via goroutines in the same process (orchestrator), not an external broker. |
+| **Runtime authentication / IAM** | **N/A** | There are no user accounts nor a protected API. |
+| **Runtime observability (APM/metrics/tracing)** | **N/A** | No long-running service; diagnostics are via `stderr` logs (`--log-format text\|json`) and per-scanner status (`ran/skipped/unavailable/error/timeout`). The `--metrics <file>` flag emits a Prometheus _textfile_ per run — to be _scraped_ by the consumer's node_exporter, not an endpoint of its own. |
+| **Runtime secrets** | **N/A** | Normal execution requires no secrets. OSV.dev is queried without credentials; `--offline` disables it. The opt-in advisory layer's remote provider is the only path that takes a key (`QUORUM_ADVICE_API_KEY`) and is off by default — see §8. |
 
-### Proposta futura (claramente separada — NÃO implementada)
+### Future proposal (clearly separated — NOT implemented)
 
-Conforme [DESIGN.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) §13, há a ideia de um **módulo runtime separado** (Falco
-_ou_ Tetragon, OpenSCAP de host) como **produto à parte**, com modelo de _stream_. Caso isso
-seja construído, passaria a existir infra de runtime (agentes, coleta contínua) — mas **isso
-não faz parte do Quorum v0.7.x** e está fora do escopo deste documento.
+Per [DESIGN.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) §13, there
+is the idea of a **separate runtime module** (Falco _or_ Tetragon, host OpenSCAP) as a
+**standalone product**, with a _streaming_ model. If that were built, runtime infra (agents,
+continuous collection) would then exist — but **that is not part of Quorum v0.8.x** and is out
+of scope for this document.
 
 ---
 
-## 3. Imagens Docker (infra real de distribuição)
+## 3. Docker images (real distribution infra)
 
-O Quorum publica **duas variantes** de imagem, com objetivos distintos. Ambas usam build
-multi-stage a partir de `golang:1.26-alpine` (compilação) e `alpine:3.20` (runtime), **ambas
-pinadas por `@sha256` digest** (ver §3.2).
+Quorum publishes **two image variants**, with distinct goals. Both use a multi-stage build from
+`golang:1.26-alpine` (compilation) and `alpine:3.20` (runtime), **both pinned by `@sha256`
+digest** (see §3.2). Both variants also **bundle the advisory knowledge pack** (`knowledge/` →
+`/opt/quorum/knowledge`: Phase-0 remediation templates + the digest-pinned OWASP corpus), so the
+opt-in advisory layer works offline out of the box.
 
-| Variante | Dockerfile | Conteúdo | Plataformas | Tamanho/uso |
+| Variant | Dockerfile | Contents | Platforms | Size/use |
 |---|---|---|---|---|
-| **`:slim`** | [`Dockerfile`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile) | Apenas o orquestrador (binário `quorum`) + crosswalks | `linux/amd64`, `linux/arm64` | Pequena. BYO-scanners: os scanners devem estar no `PATH` (montados ou presentes no runner). |
-| **`:full`** | [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full) | Orquestrador + **todos os 12 scanners** + grype DB pré-cacheado | `linux/amd64` apenas | Autossuficiente para CI. **Grande** — o salto de 6 para 12 scanners (Python/venv do Checkov, assets do KICS, DB do grype e mais seis binários de IaC/K8s) aumentou o tamanho frente à v0.2.x. Os binários de scanner empacotados são amd64, daí a restrição de arquitetura. |
+| **`:slim`** | [`Dockerfile`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile) | Orchestrator only (`quorum` binary) + crosswalks + knowledge pack | `linux/amd64`, `linux/arm64` | Small. BYO-scanners: scanners must be on `PATH` (mounted in or present in the runner). |
+| **`:full`** | [`Dockerfile.full`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/Dockerfile.full) | Orchestrator + **all 12 scanners** + pre-cached grype DB + knowledge pack | `linux/amd64` only | Self-contained for CI. **Large** — the jump from 6 to 12 scanners (Checkov's Python/venv, KICS assets, the grype DB and six more IaC/K8s binaries) grew the size relative to v0.2.x. The bundled scanner binaries are amd64, hence the architecture restriction. |
 
-### 3.1 Tags publicadas
+### 3.1 Published tags
 
-Geradas em [`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml) (passo _Resolve version and image name_):
+Generated in [`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml) (_Resolve version and image name_ step):
 
-| Variante | Tags |
+| Variant | Tags |
 |---|---|
 | `full` | `:full`, `:<version>`, `:<version>-full`, `:latest` |
 | `slim` | `:slim`, `:<version>-slim` |
 
-> A tag `:latest` aponta para a `full`. Para reprodutibilidade, **prefira pin por digest**
-> (`@sha256:...`) em produção — ver §6.
+> The `:latest` tag points at `full`. For reproducibility, **prefer a digest pin**
+> (`@sha256:...`) in production — see §6.
 
-### 3.2 Base images e dependências de runtime da imagem
+### 3.2 Base images and image runtime dependencies
 
-Na v0.7.4 **todas as camadas base e todas as origens de scanner são pinadas por digest ou
-verificadas por checksum** — não há mais tag mutável de base (o _gap_ de `alpine:3.20` da
-v0.2.x foi fechado).
+In v0.8.3 **every base layer and every scanner source is pinned by digest or verified by
+checksum** — there is no longer a mutable base tag (the `alpine:3.20` _gap_ from v0.2.x is
+closed).
 
-| Imagem | Base / origem | Pinning |
+| Image | Base / source | Pinning |
 |---|---|---|
-| Build stage (ambas) | `golang:1.26-alpine@sha256:3ad57304…` | **Pinada por `@sha256` digest** (estágio de build, descartado) |
-| Runtime stage (ambas) | `alpine:3.20@sha256:d9e853e8…` | **Pinada por `@sha256` digest** |
-| Trivy (full) | `aquasec/trivy:0.71.2` | **Pinada por `@sha256` digest** (tag mantida para leitura) |
-| KICS (full) | `checkmarx/kics:v2.1.3-alpine` | **Pinada por `@sha256` digest**; copia binário + assets `./queries` lado a lado |
-| Grype + Syft (full) | Instalador oficial anchore (`install.sh`) | Versão fixa via `ARG`; checksum verificado pelo script |
-| Dockle (full) | GitHub release tarball | **Checksum SHA-256 verificado** (via `dockle_..._checksums.txt`) |
-| Kubescape (full) | GitHub release (binário `kubescape-ubuntu-latest`) | **Pinada por `KUBESCAPE_SHA256`** — `sha256sum -c`, sem fallback `curl \| bash` |
-| Polaris (full) | GitHub release tarball | **Checksum SHA-256 verificado** (via `checksums.txt`) |
-| kube-score (full) | GitHub release tarball | **Checksum SHA-256 verificado** (via `checksums.txt`) |
-| tfsec (full) | GitHub release (binário `tfsec-linux-amd64`) | **Checksum SHA-256 verificado** (via `tfsec_checksums.txt`) |
-| Terrascan (full) | GitHub release tarball | **Checksum SHA-256 verificado** (via `checksums.txt`); `terrascan init` no build (políticas offline) |
-| Regula (full) | GitHub release tarball | **Checksum SHA-256 verificado** (via `checksums.txt`) |
-| Conftest (full) | GitHub release tarball | **Checksum SHA-256 verificado** (via `checksums.txt`) |
-| Checkov (full) | `pip install checkov==3.3.6` em venv isolado (`/opt/checkov`) | Versão fixada (pin de versão pip) |
+| Build stage (both) | `golang:1.26-alpine@sha256:3ad57304…` | **Pinned by `@sha256` digest** (build stage, discarded) |
+| Runtime stage (both) | `alpine:3.20@sha256:d9e853e8…` | **Pinned by `@sha256` digest** |
+| Trivy (full) | `aquasec/trivy:0.71.2` | **Pinned by `@sha256` digest** (tag kept for readability) |
+| KICS (full) | `checkmarx/kics:v2.1.3-alpine` | **Pinned by `@sha256` digest**; copies binary + `./queries` assets side by side |
+| Grype + Syft (full) | official anchore installer (`install.sh`) | Version fixed via `ARG`; checksum verified by the script |
+| Dockle (full) | GitHub release tarball | **SHA-256 checksum verified** (via `dockle_..._checksums.txt`) |
+| Kubescape (full) | GitHub release (`kubescape-ubuntu-latest` binary) | **Pinned by `KUBESCAPE_SHA256`** — `sha256sum -c`, no `curl \| bash` fallback |
+| Polaris (full) | GitHub release tarball | **SHA-256 checksum verified** (via `checksums.txt`) |
+| kube-score (full) | GitHub release tarball | **SHA-256 checksum verified** (via `checksums.txt`) |
+| tfsec (full) | GitHub release (`tfsec-linux-amd64` binary) | **SHA-256 checksum verified** (via `tfsec_checksums.txt`) |
+| Terrascan (full) | GitHub release tarball | **SHA-256 checksum verified** (via `checksums.txt`); `terrascan init` at build (offline policies) |
+| Regula (full) | GitHub release tarball | **SHA-256 checksum verified** (via `checksums.txt`) |
+| Conftest (full) | GitHub release tarball | **SHA-256 checksum verified** (via `checksums.txt`) |
+| Checkov (full) | `pip install checkov==3.3.6` in an isolated venv (`/opt/checkov`) | Version pinned (pip version pin) |
 
-Pacotes do sistema na `:full` (via `apk`): `ca-certificates bash curl tar python3 py3-pip git
-docker-cli`. A `:slim` instala apenas `ca-certificates`.
+System packages on `:full` (via `apk`): `ca-certificates bash curl tar python3 py3-pip git
+docker-cli`. `:slim` installs only `ca-certificates`.
 
-### 3.3 grype DB pré-cacheado (`:full`)
+### 3.3 Pre-cached grype DB (`:full`)
 
-A `:full` faz `grype db update && grype db status` em build time e congela o banco de
-vulnerabilidades na imagem (`GRYPE_DB_CACHE_DIR=/opt/grype/db`, `GRYPE_DB_AUTO_UPDATE=false`).
-Isso garante que a **primeira varredura funcione offline** e não falhe com _"database does not
-exist"_. Além disso, `GRYPE_DB_VALIDATE_AGE=false` é definido: sem ele, o grype **recusa** um DB
-com mais de 5 dias (`db.max-allowed-built-age`) e faz _hard-fail_ em **toda** varredura assim que
-a imagem envelhece alguns dias — aceitamos por design um DB "assado" (possivelmente stale) e
-documentamos a cadência de rebuild. O DB fica congelado no momento do build — para atualizar,
-**rebuild a imagem** ou defina `GRYPE_DB_AUTO_UPDATE=true` em runtime (requer rede).
+`:full` runs `grype db update && grype db status` at build time and freezes the vulnerability
+database into the image (`GRYPE_DB_CACHE_DIR=/opt/grype/db`, `GRYPE_DB_AUTO_UPDATE=false`). This
+ensures the **first scan works offline** and does not fail with _"database does not exist"_. In
+addition, `GRYPE_DB_VALIDATE_AGE=false` is set: without it, grype **refuses** a DB older than 5
+days (`db.max-allowed-built-age`) and hard-fails on **every** scan once the image ages a few days
+— we accept a baked (possibly stale) DB by design and document the rebuild cadence. The DB is
+frozen at build time — to update it, **rebuild the image** or set `GRYPE_DB_AUTO_UPDATE=true` at
+runtime (requires network).
 
-### 3.4 Versões de scanner empacotadas (`Dockerfile.full`)
+### 3.4 Bundled scanner versions (`Dockerfile.full`)
 
-Os 12 scanners cobrem SCA/imagem (Trivy, Grype, Dockle), IaC/MISCONFIG (Checkov, KICS, tfsec,
-Terrascan, Regula), postura K8S_POSTURE (Kubescape, Polaris, kube-score) e policy-as-code
-(Conftest, que roda o **seu** Rego de `./policy`).
+The 12 scanners cover SCA/image (Trivy, Grype, Dockle), IaC/MISCONFIG (Checkov, KICS, tfsec,
+Terrascan, Regula), K8S_POSTURE (Kubescape, Polaris, kube-score) and policy-as-code (Conftest,
+which runs **your** Rego from `./policy`).
 
-| Scanner | `ARG` de versão | Categoria |
+| Scanner | Version `ARG` | Category |
 |---|---|---|
-| Trivy | `TRIVY_VERSION=0.71.2` | SCA / imagem / IaC (emite AVD) |
+| Trivy | `TRIVY_VERSION=0.71.2` | SCA / image / IaC (emits AVD) |
 | Grype | `GRYPE_VERSION=v0.114.0` | SCA |
-| Syft (suporte ao Grype) | `SYFT_VERSION=v1.11.0` | SBOM (dependência do Grype) |
-| Dockle | `DOCKLE_VERSION=0.4.14` | Imagem / Dockerfile |
+| Syft (Grype support) | `SYFT_VERSION=v1.11.0` | SBOM (Grype dependency) |
+| Dockle | `DOCKLE_VERSION=0.4.14` | Image / Dockerfile |
 | KICS | `KICS_VERSION=v2.1.3` | IaC / MISCONFIG |
-| Kubescape | `KUBESCAPE_VERSION=v3.0.8` | K8S_POSTURE (hub `C-####` do crosswalk) |
+| Kubescape | `KUBESCAPE_VERSION=v3.0.8` | K8S_POSTURE (crosswalk `C-####` hub) |
 | Checkov | `CHECKOV_VERSION=3.3.6` | IaC / MISCONFIG |
 | Polaris | `POLARIS_VERSION=10.2.0` | K8S_POSTURE |
 | kube-score | `KUBE_SCORE_VERSION=1.20.0` | K8S_POSTURE |
-| tfsec | `TFSEC_VERSION=1.28.14` | IaC / Terraform (emite AVD; auto-correlaciona com Trivy) |
+| tfsec | `TFSEC_VERSION=1.28.14` | IaC / Terraform (emits AVD; auto-correlates with Trivy) |
 | Terrascan | `TERRASCAN_VERSION=1.19.9` | IaC / MISCONFIG |
-| Regula | `REGULA_VERSION=3.2.1` | IaC / MISCONFIG (OPA, regras embutidas) |
-| Conftest | `CONFTEST_VERSION=0.68.2` | Policy-as-code (OPA; Rego do consumidor em `./policy`) |
+| Regula | `REGULA_VERSION=3.2.1` | IaC / MISCONFIG (OPA, built-in rules) |
+| Conftest | `CONFTEST_VERSION=0.68.2` | Policy-as-code (OPA; consumer's Rego in `./policy`) |
 
-> **tfsec** está descontinuado _upstream_ (dobrado no Trivy), mas é mantido como engine distinto:
-> como emite ids AVD nativos, suas descobertas **auto-correlacionam** com o Trivy sem crosswalk
-> dedicado.
+> **tfsec** is deprecated _upstream_ (folded into Trivy) but is kept as a distinct engine:
+> because it emits native AVD ids, its findings **auto-correlate** with Trivy without a dedicated
+> crosswalk.
 >
-> **Terrascan offline**: o build roda `terrascan init` para embutir as políticas na imagem, de
-> modo que a varredura não dependa de rede na primeira execução (mesma filosofia do grype DB).
+> **Terrascan offline**: the build runs `terrascan init` to bake the policies into the image, so
+> the scan does not depend on network on the first run (same philosophy as the grype DB).
 
 ---
 
 ## 4. Registry — GHCR
 
-| Item | Valor |
+| Item | Value |
 |---|---|
 | Registry | `ghcr.io` (GitHub Container Registry) |
-| Repositório de imagem | `ghcr.io/martinez1991/quorum-sec-scan` (owner/repo em minúsculas) |
-| Autenticação de push | `docker/login-action@v3` com `${{ secrets.GITHUB_TOKEN }}` (escopo `packages: write`) |
-| Autenticação de pull | Pública (read) para consumidores; sem credencial necessária |
+| Image repository | `ghcr.io/martinez1991/quorum-sec-scan` (owner/repo lowercased) |
+| Push authentication | `docker/login-action@v3` with `${{ secrets.GITHUB_TOKEN }}` (`packages: write` scope) |
+| Pull authentication | Public (read) for consumers; no credential needed |
 
-O push é feito pelo `docker/build-push-action@v6` (`push: true`), que também gera **provenance**
-e **SBOM** nativos do Buildx (`provenance: true`, `sbom: true`). Além disso, o release **atesta
-uma SBOM SPDX de primeira classe** (`actions/attest-sbom`, gerada por `anchore/sbom-action` em
-`spdx-json`) e a empurra para o GHCR ao lado da assinatura cosign — ver §5.1 e §6.
+The push is done by `docker/build-push-action@v6` (`push: true`), which also generates native
+Buildx **provenance** and **SBOM** (`provenance: true`, `sbom: true`). In addition, the release
+**attests a first-class SPDX SBOM** (`actions/attest-sbom`, generated by `anchore/sbom-action` in
+`spdx-json`) and pushes it to GHCR alongside the cosign signature — see §5.1 and §6.
 
 ---
 
-## 5. GitHub Actions como plataforma de build
+## 5. GitHub Actions as the build platform
 
-Não há servidor de build dedicado. A "infra de build" é o **GitHub Actions** com runners
-efêmeros `ubuntu-latest`. Workflows relevantes:
+There is no dedicated build server. The "build infra" is **GitHub Actions** with ephemeral
+`ubuntu-latest` runners. Relevant workflows:
 
-| Workflow | Gatilho | Função |
+| Workflow | Trigger | Function |
 |---|---|---|
-| [`ci.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/ci.yml) | push em `main`, PRs | `go vet`, `go test -race`, cobertura, build, smoke (`list-scanners`) |
-| [`e2e.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/e2e.yml) | (consenso end-to-end) | Validação de consenso |
-| [`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml) | tag semver `v[0-9]+.[0-9]+.[0-9]+`; `workflow_dispatch` | Build/publish/assinatura/atestação de imagens e binários |
-| [`tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml) | após release semver | Avança a **tag móvel `v0`** (pin do Action composite) automaticamente |
+| [`ci.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/ci.yml) | push on `main`, PRs | `go vet`, `go test -race`, coverage, build, smoke (`list-scanners`) |
+| [`e2e.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/e2e.yml) | (end-to-end consensus) | Consensus validation |
+| [`release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml) | semver tag `v[0-9]+.[0-9]+.[0-9]+`; `workflow_dispatch` | Build/publish/sign/attest images, binaries and the knowledge pack |
+| [`tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml) | after a semver release | Advances the **moving `v0` tag** (Action composite pin) automatically |
 
-### 5.1 Pipeline de release (`release.yml`)
+### 5.1 Release pipeline (`release.yml`)
 
 ```mermaid
 flowchart TD
-    TAG["git tag vX.Y.Z<br/>(semver estrito)"] --> J1
+    TAG["git tag vX.Y.Z<br/>(strict semver)"] --> J1
 
     subgraph J1["job: images (matrix full|slim)"]
         A["actions/checkout"] --> B["QEMU + Buildx"]
         B --> C["login GHCR (GITHUB_TOKEN)"]
         C --> D["build-push-action<br/>provenance + sbom (BuildKit)"]
-        D --> E["cosign sign (keyless OIDC, com retry)<br/>assina o digest do manifesto"]
-        E --> F["attest-build-provenance<br/>(SLSA v1) push p/ GHCR"]
-        F --> G["gh attestation verify<br/>(falha o release se quebrado)"]
-        G --> M["syft SBOM (SPDX) + attest-sbom<br/>(SBOM atestada, push p/ GHCR)"]
+        D --> E["cosign sign (keyless OIDC, with retry)<br/>signs the manifest digest"]
+        E --> F["attest-build-provenance<br/>(SLSA v1) push to GHCR"]
+        F --> G["gh attestation verify<br/>(fails the release if broken)"]
+        G --> M["syft SBOM (SPDX) + attest-sbom<br/>(attested SBOM, push to GHCR)"]
     end
 
     TAG --> J2
 
-    subgraph J2["job: binaries (só em tag)"]
-        H["install syft<br/>(SBOMs do GoReleaser)"] --> I["GoReleaser release --clean"]
+    subgraph J2["job: binaries (tag only)"]
+        H["install syft<br/>(GoReleaser SBOMs)"] --> I["GoReleaser release --clean"]
         I --> K["attest-build-provenance<br/>(checksums.txt)"]
-        K --> L["gh attestation verify<br/>(spot-check 1 artefato)"]
+        K --> L["gh attestation verify<br/>(spot-check 1 artifact)"]
+    end
+
+    TAG --> J3
+
+    subgraph J3["job: knowledge"]
+        N["actions/checkout"] --> O["compute knowledge.sha256<br/>(sorted templates + OWASP corpus)"]
+        O --> P["attest-build-provenance<br/>(subject-checksums)"]
+        P --> Q["gh attestation verify<br/>knowledge/owasp/corpus.yaml"]
     end
 ```
 
-> A tag móvel `v0` (usada para pinar o **GitHub Action composite**) **NÃO** dispara release —
-> o gatilho é restrito a semver completo `vX.Y.Z`; o `tag-major.yml` a avança _depois_ do release.
-> Ver [action.yml](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml) e §7.
+> The moving `v0` tag (used to pin the **GitHub Action composite**) does **NOT** trigger a
+> release — the trigger is restricted to full semver `vX.Y.Z`; `tag-major.yml` advances it
+> _after_ the release. See [action.yml](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml) and §7.
 
-### 5.2 Permissões do workflow de release
+### 5.2 Release workflow permissions
 
 ```yaml
 permissions:
-  contents: read        # (job binaries eleva p/ write — cria release e sobe assets)
-  packages: write       # push para GHCR
+  contents: read        # (binaries job elevates to write — creates the release and uploads assets)
+  packages: write       # push to GHCR
   id-token: write       # cosign keyless (Sigstore OIDC)
-  attestations: write   # atestações SLSA build-provenance e SBOM
+  attestations: write   # SLSA build-provenance and SBOM attestations
 ```
+
+> The `knowledge` job runs with `contents: read` + `id-token: write` + `attestations: write`
+> (keyless SLSA attestation over the pack files).
 
 ---
 
-## 6. Supply chain e pinning (DESIGN §12)
+## 6. Supply chain and pinning (DESIGN §12)
 
-Princípio do projeto: **um scanner empacotado faz parte do SEU perímetro de confiança**. A
-postura de _supply chain_ na v0.7.4 é:
+Project principle: **a bundled scanner is part of YOUR trust boundary**. The v0.8.3 supply-chain
+posture is:
 
-- **Bases pinadas por `@sha256`** (`golang:1.26-alpine`, `alpine:3.20`) — não mais tag mutável.
-- **Imagens de scanner pinadas por `@sha256` digest** (Trivy e KICS).
-- **Kubescape pinado por `SHA256`** de release (`sha256sum -c`, sem fallback `curl | bash`).
-- **Checksums verificados** no build para Dockle, Polaris, kube-score, tfsec, Terrascan, Regula
-  e Conftest (cada um contra o respectivo `checksums.txt`/`*_checksums.txt`); os instaladores
-  anchore (Grype/Syft) validam checksum internamente.
-- **Versões fixas** por `ARG`/pin de pip para todos os scanners.
-- **Assinatura keyless cosign** (identidade via GitHub OIDC — sem chaves a gerenciar), **com
-  retry** (o endpoint OIDC + Sigstore/Fulcio/Rekor ocasionalmente expira o token no meio da
-  assinatura de builds longos).
-- **Atestação SLSA build-provenance** (`actions/attest-build-provenance`), **verificada** no
-  próprio release (`gh attestation verify`), de modo que uma atestação quebrada **falha** o build.
-- **SBOM SPDX atestada** (`actions/attest-sbom`), de primeira classe e verificável, **além** da
-  SBOM nativa do Buildx (`sbom: true`); GoReleaser também gera SBOMs por-binário (syft).
-- **THIRD_PARTY_NOTICES.md** publicado com as licenças de terceiros.
+- **Bases pinned by `@sha256`** (`golang:1.26-alpine`, `alpine:3.20`) — no longer a mutable tag.
+- **Scanner images pinned by `@sha256` digest** (Trivy and KICS).
+- **Kubescape pinned by release `SHA256`** (`sha256sum -c`, no `curl | bash` fallback).
+- **Checksums verified** at build for Dockle, Polaris, kube-score, tfsec, Terrascan, Regula and
+  Conftest (each against its respective `checksums.txt`/`*_checksums.txt`); the anchore installers
+  (Grype/Syft) validate the checksum internally.
+- **Fixed versions** by `ARG`/pip pin for every scanner.
+- **cosign keyless signing** (identity via GitHub OIDC — no keys to manage), **with retry** (the
+  OIDC endpoint + Sigstore/Fulcio/Rekor occasionally expire the token mid-sign on long builds).
+- **SLSA build-provenance attestation** (`actions/attest-build-provenance`), **verified** in the
+  release itself (`gh attestation verify`), so a broken attestation **fails** the build.
+- **Attested SPDX SBOM** (`actions/attest-sbom`), first-class and verifiable, **in addition** to
+  the native Buildx SBOM (`sbom: true`); GoReleaser also generates per-binary SBOMs (syft).
+- **Attested advisory knowledge pack**: the `knowledge` job computes a sorted `knowledge.sha256`
+  over the remediation templates + the digest-pinned OWASP corpus (`knowledge/**` + `crosswalk/**`
+  YAML) and produces a **SLSA build-provenance attestation** for it, verified in the release. The
+  pack ships inside both images (`/opt/quorum/knowledge`) but is also a standalone data artifact a
+  consumer can verify independently.
+- **THIRD_PARTY_NOTICES.md** published with third-party licenses.
 
-### 6.1 Verificação pelo consumidor
+### 6.1 Consumer-side verification
 
 ```bash
-# Imagem (manifesto multi-arch) — assinatura cosign keyless
+# Image (multi-arch manifest) — cosign keyless signature
 cosign verify ghcr.io/martinez1991/quorum-sec-scan:slim \
   --certificate-identity-regexp \
     "https://github.com/Martinez1991/quorum-sec-scan/.github/workflows/release.yml@.*" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
-# Atestação SLSA build-provenance da imagem
+# Image SLSA build-provenance attestation
 gh attestation verify "oci://ghcr.io/martinez1991/quorum-sec-scan@sha256:<digest>" \
   --repo Martinez1991/quorum-sec-scan
 
-# SBOM SPDX atestada da imagem (mesmo fluxo de verificação)
+# Attested SPDX SBOM for the image (same verification flow)
 gh attestation verify "oci://ghcr.io/martinez1991/quorum-sec-scan@sha256:<digest>" \
   --repo Martinez1991/quorum-sec-scan --predicate-type https://spdx.dev/Document
 
-# Binário nativo — atestação de provenance
+# Native binary — provenance attestation
 gh attestation verify quorum_<version>_linux_amd64.tar.gz \
+  --repo Martinez1991/quorum-sec-scan
+
+# Advisory knowledge pack (OWASP corpus) — provenance attestation
+gh attestation verify knowledge/owasp/corpus.yaml \
   --repo Martinez1991/quorum-sec-scan
 ```
 
-### 6.2 Checklist de hardening da imagem (DESIGN §12)
+### 6.2 Image hardening checklist (DESIGN §12)
 
-- [x] Imagens de scanner Trivy/KICS pinadas por `@sha256`.
-- [x] **Bases `golang:1.26-alpine` e `alpine:3.20` pinadas por `@sha256`** — _gap da v0.2.x fechado_.
-- [x] Kubescape pinado por `SHA256` de release (sem fallback `curl | bash`).
-- [x] Dockle, Polaris, kube-score, tfsec, Terrascan, Regula e Conftest verificados por checksum SHA-256.
-- [x] Versões de scanner fixadas por `ARG`/pin de pip.
-- [x] Assinatura keyless cosign no digest do manifesto (com retry).
-- [x] Atestação SLSA build-provenance verificada no release (falha se quebrada).
-- [x] **SBOM SPDX atestada** (`attest-sbom`) além da SBOM nativa do Buildx.
-- [x] grype DB pré-cacheado (e `GRYPE_DB_VALIDATE_AGE=false`) para operação offline na primeira varredura.
-- [x] Terrascan com `terrascan init` embutido para políticas offline.
-- [ ] **Grype/Syft pinados por `@sha256` da release** — hoje via instalador anchore com versão
-      fixa e checksum validado pelo script, mas sem digest imutável. _Hardening adicional sugerido._
+- [x] Trivy/KICS scanner images pinned by `@sha256`.
+- [x] **`golang:1.26-alpine` and `alpine:3.20` bases pinned by `@sha256`** — _v0.2.x gap closed_.
+- [x] Kubescape pinned by release `SHA256` (no `curl | bash` fallback).
+- [x] Dockle, Polaris, kube-score, tfsec, Terrascan, Regula and Conftest verified by SHA-256 checksum.
+- [x] Scanner versions pinned by `ARG`/pip pin.
+- [x] cosign keyless signature over the manifest digest (with retry).
+- [x] SLSA build-provenance attestation verified in the release (fails if broken).
+- [x] **Attested SPDX SBOM** (`attest-sbom`) in addition to the native Buildx SBOM.
+- [x] **Advisory knowledge pack SLSA-attested** (`knowledge` job, verified against `corpus.yaml`).
+- [x] Pre-cached grype DB (and `GRYPE_DB_VALIDATE_AGE=false`) for offline first-scan operation.
+- [x] Terrascan with `terrascan init` baked in for offline policies.
+- [ ] **Grype/Syft pinned by release `@sha256`** — today via the anchore installer with a fixed
+      version and a checksum validated by the script, but not an immutable digest. _Suggested
+      additional hardening._
 
-> Recomendação para produção: o consumidor deve **pinar a imagem do Quorum por `@sha256`**
-> (o input `image` do action documenta isso) em vez de usar `:full`/`:latest`.
+> Production recommendation: the consumer should **pin the Quorum image by `@sha256`** (the
+> action's `image` input documents this) instead of using `:full`/`:latest`.
 
 ---
 
 ## 7. GitHub Action composite (`action.yml`)
 
-O repositório expõe um **Action composite** que envolve a imagem `:full`, permitindo
-`uses:` em vez de escrever `docker run` à mão. Por padrão, ele **cosign-verifica a imagem
-antes de rodá-la** (input `verify: true`).
+The repository exposes a **composite Action** that wraps the `:full` image, allowing `uses:`
+instead of hand-writing `docker run`. By default it **cosign-verifies the image before running
+it** (input `verify: true`).
 
 ```yaml
-- uses: Martinez1991/quorum-sec-scan@v0   # tag móvel v0 (avançada por tag-major.yml)
+- uses: Martinez1991/quorum-sec-scan@v0   # moving v0 tag (advanced by tag-major.yml)
   with:
     target: .
     type: repo
     fail-on: high
-    image: ghcr.io/martinez1991/quorum-sec-scan:full  # pinar por @sha256 em produção
-    scanner-args: ""        # passthrough por scanner (ex.: chave de API)
-    docker-socket: ""       # opcional; em type=image o socket é auto-montado
+    image: ghcr.io/martinez1991/quorum-sec-scan:full  # pin by @sha256 in production
+    scanner-args: ""        # per-scanner passthrough (e.g. an API key)
+    docker-socket: ""       # optional; in type=image the socket is auto-mounted
+    # ── advisory layer (opt-in, off by default) ──
+    advice: "false"                 # attach remediation templates + OWASP references
+    advice-provider: "none"         # none | local | remote
+    advice-endpoint: ""             # OpenAI-compatible endpoint (local provider)
+    advice-model: ""                # recommendation model
+    advice-embed-model: ""          # embedding model (semantic RAG)
+    advice-max: ""                  # cap advisory attachments
+    advice-cache: ""                # on-disk advice cache path
+    advice-allow-egress: "false"    # required consent for the remote provider
+    advice-api-key: ""              # forwarded as QUORUM_ADVICE_API_KEY (remote)
+    fix: "off"                      # off | suggest (verify-the-fix patch)
 ```
 
-Internamente o action: (1) instala cosign se ausente; (2) verifica a assinatura keyless contra
-a identidade OIDC do `release.yml`; (3) executa
-`docker run --rm -v <workdir>:/work -w /work <image> scan <target> ...`; (4) em `type: image`,
-**auto-monta `/var/run/docker.sock`** para evitar falso-zero ao escanear uma imagem local; (5)
-propaga o **exit code** do Quorum (`0` ok, `1` gate disparado, `2` erro) e expõe `output-file`.
+Internally the action: (1) installs cosign if absent; (2) verifies the keyless signature against
+the `release.yml` OIDC identity; (3) runs
+`docker run --rm -v <workdir>:/work -w /work <image> scan <target> ...`; (4) in `type: image`,
+**auto-mounts `/var/run/docker.sock`** to avoid a false-zero when scanning a local image; (5)
+propagates Quorum's **exit code** (`0` ok, `1` gate tripped, `2` error) and exposes `output-file`.
+For `advice-provider: local` it **auto-adds `--add-host host-gateway`** so the container can reach
+an on-host endpoint (e.g. Ollama); for `remote` it forwards the API key via env.
 
-> Passthrough por scanner também está disponível via env `QUORUM_<SCANNER>_ARGS` (ex.:
-> `QUORUM_CHECKOV_ARGS="--bc-api-key ..."` destrava políticas Prisma no Checkov). Ver §8.
+> Per-scanner passthrough is also available via the `QUORUM_<SCANNER>_ARGS` env (e.g.
+> `QUORUM_CHECKOV_ARGS="--bc-api-key ..."` unlocks Prisma policies in Checkov). See §8.
 
 ---
 
 ## 8. Secrets
 
-| Contexto | Secret | Uso |
+| Context | Secret | Use |
 |---|---|---|
-| **Runtime (consumidor)** | **Nenhum (obrigatório)** | A varredura não exige segredos. OSV.dev é público (sem chave); `--offline` desativa lookups de rede. Chaves opcionais (ex.: `bc-api-key` do Checkov) podem ser passadas via `QUORUM_<SCANNER>_ARGS`. |
-| **CI/build (Quorum)** | `GITHUB_TOKEN` (efêmero, do GitHub) | Login no GHCR, criação de release, `gh attestation verify`. |
-| **Assinatura** | **Nenhuma chave** | cosign **keyless** — a identidade vem do token OIDC do Actions; nada para armazenar/rotacionar. |
+| **Runtime (consumer)** | **None (required)** | The scan requires no secrets. OSV.dev is public (no key); `--offline` disables network lookups. Optional keys (e.g. Checkov's `bc-api-key`) can be passed via `QUORUM_<SCANNER>_ARGS`. The opt-in **remote** advisory provider takes `QUORUM_ADVICE_API_KEY` — off by default, gated on `--advice-allow-egress`, and blocked by `--offline`. |
+| **CI/build (Quorum)** | `GITHUB_TOKEN` (ephemeral, from GitHub) | GHCR login, release creation, `gh attestation verify`. |
+| **Signing** | **No key** | cosign **keyless** — the identity comes from the Actions OIDC token; nothing to store/rotate. |
 
-> Não há chave privada de assinatura, credencial de cloud ou segredo de longa duração no
-> projeto. Isso é uma propriedade direta do modelo CLI/keyless. Segredos que o Trivy porventura
-> detecte no alvo têm o `Match` **redigido** na saída do Quorum (redaction).
+> There is no private signing key, cloud credential or long-lived secret in the project. This is
+> a direct property of the CLI/keyless model. Secrets that Trivy happens to detect in the target
+> have their `Match` **redacted** in Quorum's output (redaction). The remote advisory provider
+> sends only the normalized finding — never source code — and refuses `--fix`.
 
 ---
 
-## 9. Distribuição de binários nativos (GoReleaser)
+## 9. Native binary distribution (GoReleaser)
 
-Binários gerados por [`.goreleaser.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.goreleaser.yaml) no job `binaries` do release
-(apenas em tag).
+Binaries generated by [`.goreleaser.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.goreleaser.yaml) in the release `binaries` job
+(tag only).
 
-| Item | Valor |
+| Item | Value |
 |---|---|
 | OS | `linux`, `darwin`, `windows` |
 | Arch | `amd64`, `arm64` |
 | Build | `CGO_ENABLED=0`, `-trimpath`, `-ldflags "-s -w -X main.version=..."` |
-| Arquivo | `quorum_<version>_<os>_<arch>.tar.gz` (`.zip` no Windows) |
-| Conteúdo do archive | binário + `README.md`, `README.pt-BR.md`, `LICENSE`, diretório `crosswalk/` |
-| Checksums | `checksums.txt` (formato `sha256  nome`) |
-| SBOM | SBOMs por-binário geradas pelo GoReleaser (syft instalado no job) |
-| Assinatura | cosign **sign-blob** sobre `checksums.txt` (`.sig` + `.pem`) |
-| Atestação | SLSA build-provenance sobre `dist/checksums.txt` (cobre cada artefato listado) |
-| Publicação | GitHub Releases (`Martinez1991/quorum-sec-scan`), `prerelease: auto` |
+| Archive | `quorum_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows) |
+| Archive contents | binary + `README.md`, `README.pt-BR.md`, `LICENSE`, `crosswalk/` directory |
+| Checksums | `checksums.txt` (`sha256  name` format) |
+| SBOM | Per-binary SBOMs generated by GoReleaser (syft installed in the job) |
+| Signature | cosign **sign-blob** over `checksums.txt` (`.sig` + `.pem`) |
+| Attestation | SLSA build-provenance over `dist/checksums.txt` (covers every listed artifact) |
+| Publication | GitHub Releases (`Martinez1991/quorum-sec-scan`), `prerelease: auto` |
 
-> O archive empacota o diretório `crosswalk/`. Em runtime, o flag `--crosswalk` tem default
-> `./crosswalk` com **fallback automático** para `/opt/quorum/crosswalk` (caminho usado nas
-> imagens Docker).
-
----
-
-## 10. Sizing, custo e capacidade
-
-Como **não há runtime hospedado**, **não há sizing de infra de operação** (sem instâncias,
-réplicas, autoscaling ou custo de cloud do produto). As únicas considerações de capacidade são:
-
-- **Build**: minutos de GitHub Actions em runners `ubuntu-latest` (custo do projeto, não do
-  consumidor). O `:full` empacota 12 scanners + grype DB, então é o job de build mais pesado.
-- **Distribuição**: armazenamento de pacotes no GHCR e assets em GitHub Releases. A `:full` é
-  **maior** que na v0.2.x pelo dobro de scanners (Python/venv do Checkov, assets do KICS, DB do
-  grype e seis binários de IaC/K8s adicionais).
-- **Runtime do consumidor**: CPU/RAM do runner ou estação onde a varredura roda. O orquestrador
-  faz fan-out paralelo (goroutines) com timeout por scanner (default `5m`) e probe de versão de
-  `60s`; o consumo é dominado pelos scanners empacotados (especialmente Trivy/Grype com DB).
-- **Guarda-corpos de DoS**: caps de tamanho de saída (`QUORUM_MAX_OUTPUT_BYTES`, default `512MiB`)
-  e de alvo (`QUORUM_MAX_TARGET_BYTES`, default `20GiB`) evitam estouro de memória/disco em
-  varreduras patológicas.
+> The archive bundles the `crosswalk/` directory. At runtime, the `--crosswalk` flag defaults to
+> `./crosswalk` with an **automatic fallback** to `/opt/quorum/crosswalk` (the path used in the
+> Docker images). The advisory knowledge pack ships in the Docker images (`/opt/quorum/knowledge`)
+> and as a separately attested data artifact, not inside the native binary archive.
 
 ---
 
-## 11. Recuperação de desastre / continuidade
+## 10. Sizing, cost and capacity
 
-| Cenário | Postura |
+Since there is **no hosted runtime**, there is **no operational infra sizing** (no instances,
+replicas, autoscaling or product cloud cost). The only capacity considerations are:
+
+- **Build**: GitHub Actions minutes on `ubuntu-latest` runners (project cost, not the consumer's).
+  `:full` bundles 12 scanners + grype DB, so it is the heaviest build job.
+- **Distribution**: package storage on GHCR and assets in GitHub Releases. `:full` is **larger**
+  than in v0.2.x due to the doubled scanner count (Checkov's Python/venv, KICS assets, the grype
+  DB and six additional IaC/K8s binaries).
+- **Consumer runtime**: CPU/RAM of the runner or workstation where the scan runs. The orchestrator
+  fans out in parallel (goroutines) with a per-scanner timeout (default `5m`) and a `60s` version
+  probe; consumption is dominated by the bundled scanners (especially Trivy/Grype with the DB).
+- **DoS guardrails**: output-size caps (`QUORUM_MAX_OUTPUT_BYTES`, default `512MiB`) and target
+  caps (`QUORUM_MAX_TARGET_BYTES`, default `20GiB`) prevent memory/disk blowups on pathological
+  scans.
+
+---
+
+## 11. Disaster recovery / continuity
+
+| Scenario | Posture |
 |---|---|
-| Perda de runtime | **N/A** — não há estado de runtime a recuperar; cada execução é independente. |
-| Indisponibilidade do GHCR | Consumidor usa imagem já puxada/pinada por digest, ou cai para binário nativo. |
-| Indisponibilidade do OSV.dev | **Degradação graciosa**: aliases locais do scanner + cache (`~/.cache/quorum/aliases.json`); `--offline` evita totalmente a rede. |
-| Alvo IaC/K8s sem rede | grype DB e políticas do Terrascan ficam **pré-cacheados na `:full`**, então a primeira varredura funciona offline. |
-| Atestação/assinatura corrompida no release | O job de release **falha** (verificação `gh attestation verify`), bloqueando publicação ruim. |
+| Runtime loss | **N/A** — there is no runtime state to recover; each run is independent. |
+| GHCR unavailability | Consumer uses an already-pulled/digest-pinned image, or falls back to the native binary. |
+| OSV.dev unavailability | **Graceful degradation**: local scanner aliases + cache (`~/.cache/quorum/aliases.json`); `--offline` avoids the network entirely. |
+| IaC/K8s target without network | The grype DB and Terrascan policies are **pre-cached in `:full`**, so the first scan works offline. |
+| Advisory model unreachable | **Graceful degradation**: the report ships without AI advice and the scan never fails; deterministic Phase-0/Phase-2 templates and OWASP references still attach (they ship in the image). |
+| Corrupted release attestation/signature | The release job **fails** (`gh attestation verify` — images, binaries and the knowledge pack), blocking a bad publish. |
 
 ---
 
-## Premissas
+## Assumptions
 
-- O repositório upstream e o owner GHCR são `Martinez1991/quorum-sec-scan` /
-  `ghcr.io/martinez1991/quorum-sec-scan`, conforme `action.yml` e `release.yml`. Forks usarão
-  outro owner.
-- "Infraestrutura" foi interpretada como **infra de build + distribuição + supply chain**, já
-  que o produto não tem runtime hospedado. Componentes de runtime clássicos foram declarados
-  **N/A** com justificativa, conforme a tarefa.
-- Os tamanhos de imagem não estão medidos no repositório; descrições como "pequena/grande" são
-  qualitativas, derivadas do conteúdo dos Dockerfiles (a `:full` empacota 12 scanners + grype DB
-  + políticas do Terrascan; a `:slim`, só o binário). A afirmação de que a `:full` cresceu frente
-  à v0.2.x deriva do aumento de 6 para 12 scanners empacotados, não de uma medição.
-- Os digests `@sha256` das bases são citados truncados; os valores completos estão em
-  `Dockerfile`/`Dockerfile.full` e devem ser re-resolvidos ao fazer bump de versão.
-- O job `e2e.yml` foi citado a partir do gatilho/propósito conhecido; seu conteúdo detalhado
-  está fora do escopo deste documento de infraestrutura.
-- A afirmação de que a primeira varredura da `:full` funciona offline pressupõe alvo compatível
-  com o DB grype congelado e com as políticas do Terrascan embutidas no momento do build da imagem.
+- The upstream repository and GHCR owner are `Martinez1991/quorum-sec-scan` /
+  `ghcr.io/martinez1991/quorum-sec-scan`, per `action.yml` and `release.yml`. Forks will use a
+  different owner.
+- "Infrastructure" was interpreted as **build + distribution + supply-chain infra**, since the
+  product has no hosted runtime. Classic runtime components were declared **N/A** with
+  justification, per the task.
+- Image sizes are not measured in the repository; descriptions like "small/large" are qualitative,
+  derived from the Dockerfile contents (`:full` bundles 12 scanners + grype DB + Terrascan
+  policies + the knowledge pack; `:slim`, only the binary + crosswalks + knowledge pack). The
+  claim that `:full` grew relative to v0.2.x derives from the increase from 6 to 12 bundled
+  scanners, not from a measurement.
+- The base `@sha256` digests are cited truncated; the full values are in
+  `Dockerfile`/`Dockerfile.full` and must be re-resolved when bumping a version.
+- The `e2e.yml` job is cited from its known trigger/purpose; its detailed contents are out of
+  scope for this infrastructure document.
+- The claim that `:full`'s first scan works offline assumes a target compatible with the grype DB
+  frozen and the Terrascan policies baked in at image build time.
+- The advisory layer is **opt-in and off by default**: without `--advice` the output is
+  byte-identical and no AI/egress code path runs. The deterministic core (correlationKey,
+  fingerprint, confidence, aggregated severity, fail-on gate) is untouched by it.

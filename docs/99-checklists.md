@@ -1,39 +1,38 @@
 # Checklists
 
-Este documento reúne **cinco checklists acionáveis** para o ciclo de vida do
-Quorum (`quorum-sec-scan`, v0.7.4): Desenvolvimento, QA, Segurança,
-Deploy/Release e Produção/Operação. Cada item é específico ao fluxo real do
-projeto — uma ferramenta **CLI/Docker** de _consensus security scanning_ escrita
-em Go 1.26, distribuída como imagens assinadas no GHCR e binários nativos via
-GoReleaser. Os itens são verificáveis (com comando ou critério de aceite) e
-ancorados no comportamento do código (`cmd/quorum`, `internal/*`) e dos
+This document gathers **five actionable checklists** for the Quorum
+(`quorum-sec-scan`, v0.8.3) lifecycle: Development, QA, Security,
+Deploy/Release and Production/Operation. Every item is specific to the project's
+real flow — a **CLI/Docker** _consensus security scanning_ tool written in
+Go 1.26, distributed as signed images on GHCR and native binaries via
+GoReleaser. Items are verifiable (with a command or acceptance criterion) and
+anchored to the behavior of the code (`cmd/quorum`, `internal/*`) and the
 workflows (`.github/workflows/{ci,e2e,release,tag-major}.yml`, `action.yml`).
 
-> Princípio que atravessa todos os checklists: **"false split > false merge"** e
-> **"0 findings is not proof of safety"**. Um item só está "feito" quando você
-> consegue _provar_ que os scanners rodaram (status `ran`) — não quando o
-> relatório veio vazio.
+> Principle that runs through all checklists: **"false split > false merge"** and
+> **"0 findings is not proof of safety"**. An item is only "done" when you can
+> _prove_ the scanners ran (status `ran`) — not when the report came back empty.
 
-Cross-links úteis: [Visão geral](01-visao-geral.md) ·
-[Arquitetura](04-arquitetura.md) · [DevOps](11-devops.md) ·
-[Infraestrutura](10-infraestrutura.md) ·
-[Observabilidade](14-observabilidade.md) · [Roadmap](16-roadmap.md).
+Useful cross-links: [Overview](01-visao-geral.md) ·
+[Architecture](04-arquitetura.md) · [DevOps](11-devops.md) ·
+[Infrastructure](10-infraestrutura.md) ·
+[Observability](14-observabilidade.md) · [Roadmap](16-roadmap.md).
 
 ---
 
-## Mapa do fluxo (onde cada checklist atua)
+## Flow map (where each checklist acts)
 
 ```mermaid
 flowchart LR
-    DEV["1. Desenvolvimento\n(branch + código + testes locais)"]
+    DEV["1. Development\n(branch + code + local tests)"]
     PR["Pull Request → main"]
-    CI["CI: ci.yml + e2e.yml\n(vet, test -race, cobertura, build, consenso real)"]
-    QA["2. QA\n(verificação funcional + contract tests)"]
-    SEC["3. Segurança\n(trust boundary, supply chain)"]
-    MERGE["Merge em main"]
-    TAG["Tag semver vX.Y.Z"]
-    REL["4. Deploy/Release\nrelease.yml: imagens + binários\ncosign + SLSA + SBOM atestado"]
-    OPS["5. Produção/Operação\nmount, socket, fail-on, baseline, verificação"]
+    CI["CI: ci.yml + e2e.yml\n(vet, test -race, coverage, build, real consensus)"]
+    QA["2. QA\n(functional verification + contract tests)"]
+    SEC["3. Security\n(trust boundary, supply chain)"]
+    MERGE["Merge into main"]
+    TAG["Semver tag vX.Y.Z"]
+    REL["4. Deploy/Release\nrelease.yml: images + binaries\ncosign + SLSA + SBOM attested"]
+    OPS["5. Production/Operation\nmount, socket, fail-on, baseline, verification"]
 
     DEV --> PR --> CI
     CI --> QA
@@ -44,349 +43,443 @@ flowchart LR
     OPS -. feedback / baseline triage .-> DEV
 ```
 
-| Etapa real | Gatilho | Workflow / artefato | Checklist |
+| Real stage | Trigger | Workflow / artifact | Checklist |
 |------------|---------|---------------------|-----------|
-| Código em branch | trabalho local | `make test/vet/build` | 1. Desenvolvimento |
-| PR para `main` | `pull_request` | `ci.yml`, `e2e.yml` | 2. QA |
-| Revisão da cadeia | PR / pré-release | `release.yml`, `action.yml`, `Dockerfile.full` | 3. Segurança |
-| Tag `vX.Y.Z` | `push` de tag semver | `release.yml` (imagens+binários) | 4. Deploy/Release |
-| Tag móvel `v0`/`v0.7` | `release` publicado | `tag-major.yml` (auto-avança) | 4. Deploy/Release |
-| Uso em pipeline | `docker run` / action | imagem `:full`/`:slim` | 5. Produção/Operação |
+| Code on a branch | local work | `make test/vet/build` | 1. Development |
+| PR to `main` | `pull_request` | `ci.yml`, `e2e.yml` | 2. QA |
+| Chain review | PR / pre-release | `release.yml`, `action.yml`, `Dockerfile.full` | 3. Security |
+| Tag `vX.Y.Z` | `push` of a semver tag | `release.yml` (images+binaries) | 4. Deploy/Release |
+| Moving tag `v0`/`v0.8` | published `release` | `tag-major.yml` (auto-advances) | 4. Deploy/Release |
+| Pipeline usage | `docker run` / action | `:full`/`:slim` image | 5. Production/Operation |
 
 ---
 
-## 1. Checklist de Desenvolvimento
+## 1. Development Checklist
 
-Objetivo: garantir que uma mudança é fiel à arquitetura do Quorum, passa nos
-gates locais antes do PR e respeita os contratos dos adapters. Reproduz
-localmente o que `ci.yml` exige.
+Goal: ensure a change is faithful to Quorum's architecture, passes the local
+gates before the PR and honors the adapters' contracts. Reproduces locally what
+`ci.yml` requires.
 
-### 1.1 Setup e branch
+### 1.1 Setup and branch
 
-- [ ] Go **1.26+** instalado (`go version`) — é a versão fixada em
-      `ci.yml`, `e2e.yml` e `release.yml`.
-- [ ] Trabalho feito em **branch a partir de `main`** (nunca commit direto em
-      `main`); fluxo é sempre via PR.
-- [ ] Scanners OSS necessários no `PATH` para teste manual end-to-end, ou uso da
-      imagem `:full`. São **12 adapters** registrados
+- [ ] Go **1.26+** installed (`go version`) — this is the version pinned in
+      `ci.yml`, `e2e.yml` and `release.yml`.
+- [ ] Work done on a **branch off `main`** (never a direct commit to `main`); the
+      flow is always via PR.
+- [ ] Required OSS scanners on `PATH` for manual end-to-end testing, or use of the
+      `:full` image. There are **12 adapters** registered
       (`internal/adapter/*.go`, via `init()`/`Register`):
   - [ ] VULN/SCA: `trivy`, `grype`.
   - [ ] MISCONFIG/IaC: `trivy`, `checkov`, `kics`, `terrascan`, `tfsec`,
-        `regula` (+ `conftest` para policy-as-code).
+        `regula` (+ `conftest` for policy-as-code).
   - [ ] K8S_POSTURE: `kubescape`, `polaris`, `kube-score`.
   - [ ] IMG_HARDENING: `dockle`.
-  - [ ] SECRET: `trivy` (com redaction do `Match`).
-  - Ausentes são reportados como `unavailable`, **não** quebram o build.
+  - [ ] SECRET: `trivy` (with redaction of `Match`).
+  - Missing tools are reported as `unavailable`, and do **not** break the build.
 
-### 1.2 Aderência à arquitetura (as-is)
+### 1.2 Architecture adherence (as-is)
 
-- [ ] Mudança respeita os limites de pacote: `cmd/quorum` (CLI cobra) vs.
+- [ ] The change respects package boundaries: `cmd/quorum` (cobra CLI) vs.
       `internal/{adapter,orchestrator,correlate,consensus,alias,cache,crosswalk,filter,model,purl,report,severity}`.
-- [ ] Nada introduz dependência de **frontend web, banco relacional, API REST
-      ou IA/LLM** — fora do escopo do produto (CLI/Docker only).
-- [ ] Nova saída/normalização converge para o modelo canônico
-      `model.Finding` (não vaza formato cru de scanner para fora do adapter).
-- [ ] Se a mudança afeta correlação, o `correlationKey` permanece
-      **determinístico por tipo** (VULN/MISCONFIG/K8S_POSTURE/etc — `DESIGN §6`) e
-      o princípio **false split > false merge** é mantido (na dúvida, isola e marca
-      `unmapped`).
-- [ ] Segredo/`Match` do Trivy é **redigido** antes de sair do adapter (não
-      vazar credencial no relatório).
+- [ ] Nothing introduces a dependency on a **web frontend, relational database or
+      REST API** — out of the product's scope (CLI/Docker only).
+- [ ] The **deterministic core stays AI-free**: any AI/LLM lives in the **opt-in
+      advisory layer** (`internal/{enrich,rag,advisor}`), is **off by default**,
+      and is **presentation-only** — it never touches `correlationKey`,
+      `fingerprint`, `confidence`, aggregated severity or the fail-on gate.
+- [ ] New output/normalization converges to the canonical model
+      `model.Finding` (no raw scanner format leaks out of the adapter). New
+      advisory fields (`Remediation`, `References`, `Advice`) hang off
+      `MergedFinding` and are populated **only under `--advice`**.
+- [ ] If the change affects correlation, the `correlationKey` stays
+      **deterministic per type** (VULN/MISCONFIG/K8S_POSTURE/etc — `DESIGN §6`) and
+      the **false split > false merge** principle holds (when in doubt, isolate and
+      mark `unmapped`).
+- [ ] The Trivy secret/`Match` is **redacted** before it leaves the adapter (do not
+      leak a credential into the report).
 
-### 1.3 Adapters (quando aplicável)
+### 1.3 Adapters (when applicable)
 
-- [ ] Adapter implementa a interface completa `Adapter`:
+- [ ] The adapter implements the full `Adapter` interface:
       `Name` / `Version` / `Supports` / `Capabilities` / `Run`.
-- [ ] Existe **contract test** contra fixture versionada em
-      `internal/adapter/testdata` (uma mudança de formato deve quebrar o teste
-      antes de quebrar produção).
-- [ ] `Version(ctx)` é leve o suficiente para o **probe de 60s**
-      (`Options.ProbeTime`) e distingue corretamente ausência vs. lentidão.
-- [ ] `Supports(target)` reflete os alvos reais do scanner (ex.: `grype` não
-      suporta `k8s`; `dockle`/`kube-score` são single-target; `trivy` suporta os
-      três tipos).
-- [ ] Passthrough respeitado: o adapter anexa `extraArgs(<name>)` (lido de
-      `QUORUM_<NAME>_ARGS`) aos seus argumentos, sem quebrar o parse de saída.
-- [ ] Buffer de stdout limitado por `QUORUM_MAX_OUTPUT_BYTES` (default
-      **512 MiB**) — saída acima disso é abortada com erro claro (anti-OOM).
+- [ ] A **contract test** exists against a versioned fixture in
+      `internal/adapter/testdata` (a format change must break the test before it
+      breaks production).
+- [ ] `Version(ctx)` is light enough for the **60s probe**
+      (`Options.ProbeTime`) and correctly distinguishes absence vs. slowness.
+- [ ] `Supports(target)` reflects the scanner's real targets (e.g. `grype` does not
+      support `k8s`; `dockle`/`kube-score` are single-target; `trivy` supports all
+      three types).
+- [ ] Passthrough honored: the adapter appends `extraArgs(<name>)` (read from
+      `QUORUM_<NAME>_ARGS`) to its arguments, without breaking the output parse.
+- [ ] stdout buffer capped by `QUORUM_MAX_OUTPUT_BYTES` (default
+      **512 MiB**) — output above that is aborted with a clear error (anti-OOM).
 
-### 1.4 Gates locais (espelham `ci.yml`)
+### 1.4 Advisory layer (when applicable)
 
-- [ ] `make vet` (ou `go vet ./...`) sem apontamentos.
-- [ ] `make test` / `go test -race ./...` verde (unit + contract tests);
-      cobertura reportada no CI.
-- [ ] `make build` / `go build -trimpath -o dist/quorum ./cmd/quorum` compila.
-- [ ] Smoke: `./dist/quorum list-scanners` lista os 12 adapters registrados.
-- [ ] Teste funcional manual: `./dist/quorum scan <alvo> --format json` produz
-      relatório e o resumo no stderr mostra status por scanner.
+- [ ] Phase 0 (deterministic, **no model**): curated remediation templates + OWASP
+      references matched by `canonicalControl`/`ruleId`/`category`/`type`
+      (package `internal/enrich`; data in `knowledge/*.yaml` —
+      aws/azure/gcp/k8s/image/categories). New/edited templates keep the
+      output **byte-identical when `--advice` is off**.
+- [ ] Phase 2 (RAG-as-artifact, deterministic): retrieval from a versioned,
+      **digest-pinned** OWASP corpus (`knowledge/owasp/corpus.yaml`, package
+      `internal/rag`). Lexical retrieval by default (no model); semantic only when
+      the corpus is embedded via `quorum advise-index`, and `scan` auto-picks
+      semantic when the corpus has vectors — **the digest pin is preserved**.
+- [ ] Phase 1 (opt-in local LLM, `internal/advisor`): reproducible via
+      `temperature=0` + an on-disk cache keyed by `fingerprint+provider+model`;
+      `--fix=suggest` must pass a **verify-the-fix re-scan** (apply to a temp copy,
+      re-scan with the same scanner, keep only if the finding is gone and the file
+      parses) and **never auto-applies**. Graceful degradation: if the model is
+      unreachable the report ships without AI advice and the scan never fails.
+- [ ] Phase 3 (opt-in remote provider): sends **only the normalized finding, never
+      source code**; gated on `--advice-allow-egress`, blocked by `--offline`, and
+      refuses `--fix`.
+- [ ] Every AI attachment is labeled **"AI-generated, advisory only"**.
+- [ ] Evals updated when advisory behavior changes: `internal/evals` measures
+      deterministic remediation coverage, OWASP reference relevance and the
+      verify-the-fix rate (runs in CI, no heavy model).
 
-### 1.5 Higiene de PR
+### 1.5 Local gates (mirror `ci.yml`)
 
-- [ ] Crosswalk novo/alterado em `crosswalk/*.yaml` segue o schema e o hub por
-      família de nuvem/plataforma:
-  - [ ] `aws.yaml` / `azure.yaml` / `gcp.yaml` — hub **AVD** (S3/IAM/EBS/SG/RDS/
+- [ ] `make vet` (or `go vet ./...`) with no findings.
+- [ ] `make test` / `go test -race ./...` green (unit + contract + eval tests);
+      coverage reported in CI.
+- [ ] `make build` / `go build -trimpath -o dist/quorum ./cmd/quorum` compiles.
+- [ ] Smoke: `./dist/quorum list-scanners` lists the 12 registered adapters.
+- [ ] Manual functional test: `./dist/quorum scan <target> --format json` produces
+      a report and the stderr summary shows per-scanner status.
+- [ ] Advisory smoke (optional): `./dist/quorum scan <target> --advice` attaches
+      deterministic remediation/references without altering the fingerprints; the
+      same scan without `--advice` produces byte-identical output.
+
+### 1.6 PR hygiene
+
+- [ ] New/changed crosswalk in `crosswalk/*.yaml` follows the schema and the hub
+      per cloud/platform family:
+  - [ ] `aws.yaml` / `azure.yaml` / `gcp.yaml` — **AVD** hub (S3/IAM/EBS/SG/RDS/
         KMS/CloudTrail/VPC-flow-logs; Azure Storage/Key Vault; GCP bucket/
         firewall/SQL).
-  - [ ] `k8s.yaml` — hub **C-#### (kubescape)** correlacionando `kubescape` ×
+  - [ ] `k8s.yaml` — **C-#### (kubescape)** hub correlating `kubescape` ×
         `polaris` × `kube-score` (privilege-escalation, privileged, non-root,
         cpu/mem limits, probes, read-only-fs, linux-hardening, automount-SA,
         network-policy, host-network, host-PID/IPC, capabilities, secrets).
-  - Regra sem mapeamento **não é "chutada"** (fica `unmapped`); crosswalk é
-    **derivado de output real** (favorece false split sobre false merge).
-- [ ] Mudança em `./policy` (Rego) para `conftest` acompanha teste — `conftest`
-      **não tem regras próprias**, avalia SEU Rego (default `./policy`).
-- [ ] Documentação atualizada quando o comportamento muda (`README.md`,
-      `README.pt-BR.md`, `DESIGN.md`, este `docs/` e as docs publicadas no
+  - A rule with no mapping is **not "guessed"** (it stays `unmapped`); the
+    crosswalk is **derived from real output** (favors false split over false merge).
+- [ ] A change to `./policy` (Rego) for `conftest` ships with a test — `conftest`
+      has **no rules of its own**, it evaluates YOUR Rego (default `./policy`).
+- [ ] Documentation updated when behavior changes (`README.md`,
+      `README.pt-BR.md`, `DESIGN.md`, this `docs/` and the docs published on
       GitHub Pages via MkDocs Material).
-- [ ] PR aberto contra `main`; aguarda `ci.yml` **e** `e2e.yml` verdes.
+- [ ] PR opened against `main`; waits for `ci.yml` **and** `e2e.yml` green.
 
 ---
 
-## 2. Checklist de QA
+## 2. QA Checklist
 
-Objetivo: validar comportamento observável do Quorum — consenso real,
-exit codes, formatos e transparência de status — não apenas "passou nos
-unit tests". Ancora-se no `e2e.yml`, que roda scanners **reais** (não fixtures).
+Goal: validate Quorum's observable behavior — real consensus, exit codes, formats
+and status transparency — not just "the unit tests passed". Anchored to `e2e.yml`,
+which runs **real** scanners (not fixtures).
 
-### 2.1 Suíte automatizada (PR)
+### 2.1 Automated suite (PR)
 
-- [ ] `ci.yml` verde: vet + `go test -race ./...` + cobertura + build + smoke.
-- [ ] `e2e.yml` verde nos cenários de consenso:
-  - [ ] **IaC/MISCONFIG** (Trivy + Checkov/KICS/tfsec/terrascan/regula sobre
-        `examples/terraform`) com `summary.multiDetected >= 1`.
-  - [ ] **SCA/VULN** (Trivy + Grype sobre `alpine:3.10`) com
+- [ ] `ci.yml` green: vet + `go test -race ./...` + coverage + build + smoke.
+- [ ] `e2e.yml` green on the consensus scenarios:
+  - [ ] **IaC/MISCONFIG** (Trivy + Checkov/KICS/tfsec/terrascan/regula over
+        `examples/terraform`) with `summary.multiDetected >= 1`.
+  - [ ] **SCA/VULN** (Trivy + Grype over `alpine:3.10`) with
         `summary.multiDetected >= 1`.
-  - [ ] **K8S_POSTURE** (kubescape × polaris × kube-score) correlacionando
+  - [ ] **K8S_POSTURE** (kubescape × polaris × kube-score) correlating
         via `crosswalk/k8s.yaml`.
-- [ ] Contract tests dos adapters cobrem o fixture atualizado da versão real da
-      ferramenta.
+- [ ] Adapter contract tests cover the updated fixture of the tool's real version.
 
-### 2.2 Transparência de execução (status por scanner)
+### 2.2 Execution transparency (per-scanner status)
 
-- [ ] Relatório expõe **status por scanner**:
+- [ ] The report exposes **per-scanner status**:
       `ran | skipped | unavailable | error | timeout`.
-- [ ] Cenário "ferramenta ausente" produz `unavailable` e **não** falha o scan.
-- [ ] Cenário "timeout por scanner" (`--timeout` curto) produz status `timeout`
-      e mensagem de erro associada, não `ran`.
-- [ ] `conftest` sem políticas em `./policy` reporta **`error`** (esperado —
-      policy-as-code é opt-in), não `ran` com 0 findings.
-- [ ] Validar manualmente que **"0 findings"** vem acompanhado dos status — um 0
-      com tudo `ran` é diferente de 0 com tudo `unavailable`.
+- [ ] The "tool missing" scenario produces `unavailable` and does **not** fail the
+      scan.
+- [ ] The "per-scanner timeout" scenario (short `--timeout`) produces status
+      `timeout` and an associated error message, not `ran`.
+- [ ] `conftest` with no policies in `./policy` reports **`error`** (expected —
+      policy-as-code is opt-in), not `ran` with 0 findings.
+- [ ] Manually validate that **"0 findings"** comes with the statuses — a 0 with
+      everything `ran` is different from a 0 with everything `unavailable`.
 
 ### 2.3 Exit codes (gate)
 
-| Cenário de teste | Comando | Exit esperado |
+| Test scenario | Command | Expected exit |
 |------------------|---------|---------------|
-| Sem `--fail-on`, ou nada atinge o limiar | `scan … ` | `0` |
+| No `--fail-on`, or nothing hits the threshold | `scan … ` | `0` |
 | Finding ≥ `--fail-on` | `scan … --fail-on high` | `1` |
-| Erro de uso / runtime | `scan` sem alvo, `--type` inválido, `--log-format` inválido | `2` |
+| Usage / runtime error | `scan` with no target, invalid `--type`, invalid `--log-format` | `2` |
 
-- [ ] `0` quando nenhum finding atinge `--fail-on` (ou flag ausente).
-- [ ] `1` quando há finding com severidade ≥ `--fail-on` (gate dispara, log
+- [ ] `0` when no finding hits `--fail-on` (or the flag is absent).
+- [ ] `1` when there is a finding with severity ≥ `--fail-on` (gate fires, log
       `gate: found … >= --fail-on … → exit 1`).
-- [ ] `2` em erro de uso/runtime (ex.: `--fail-on` inválido, `--format`
-      inválido, `--log-format` diferente de `text|json`, baseline inexistente
-      passado explicitamente via `--baseline`, alvo iniciando com `-` recusado,
-      target acima de `QUORUM_MAX_TARGET_BYTES`).
+- [ ] `2` on a usage/runtime error (e.g. invalid `--fail-on`, invalid `--format`,
+      `--log-format` other than `text|json`, a non-existent baseline passed
+      explicitly via `--baseline`, a target starting with `-` refused, a target
+      above `QUORUM_MAX_TARGET_BYTES`, an invalid `--advice-provider`, or
+      `--advice-provider=remote` without `--advice-allow-egress`).
 
-### 2.4 Formatos de saída e telemetria
+### 2.4 Output formats and telemetry
 
-- [ ] **SARIF** (default): contém `partialFingerprints["quorum/v1"]` =
-      `sha256(correlationKey)` e `properties.detectedBy/detectionCount/confidence`.
-- [ ] **JSON**: campo `fingerprint`, `summary.multiDetected`, `scanners[]` com
-      status e contagem, rollup de severidade.
-- [ ] **XML**: mesma estrutura serializada (pipelines legados/JUnit-like).
-- [ ] `--output/-o` grava em arquivo: caminho passa por `filepath.Clean`, cria
-      diretório pai se necessário e escreve com **perm `0600`** (relatório pode
-      conter detalhe sensível); sem `-o` escreve em stdout.
-- [ ] `--metrics <arquivo>` grava métricas em **formato texto Prometheus**
-      (textfile collector), perm `0644` (contagens não-sensíveis).
-- [ ] `--log-format text|json` controla o log de progresso no stderr
-      (`json` emite `{ts,level,msg}`).
+- [ ] **SARIF** (default): contains `partialFingerprints["quorum/v1"]` =
+      `sha256(correlationKey)` and `properties.detectedBy/detectionCount/confidence`.
+- [ ] **JSON**: field `fingerprint`, `summary.multiDetected`, `scanners[]` with
+      status and count, severity rollup.
+- [ ] **XML**: the same structure serialized (legacy/JUnit-like pipelines).
+- [ ] `--output/-o` writes to a file: the path goes through `filepath.Clean`,
+      creates the parent directory if needed and writes with **perm `0600`** (the
+      report may contain sensitive detail); without `-o` it writes to stdout.
+- [ ] `--metrics <file>` writes metrics in **Prometheus text format**
+      (textfile collector), perm `0644` (non-sensitive counts).
+- [ ] `--log-format text|json` controls the progress log on stderr
+      (`json` emits `{ts,level,msg}`).
 
-### 2.5 Severidade, baseline e min-severity
+### 2.5 Severity, baseline and min-severity
 
-- [ ] `--min-severity` remove findings abaixo do limiar do relatório **e** do
-      gating; supressões são logadas
+- [ ] `--min-severity` removes findings below the threshold from the report **and**
+      from gating; suppressions are logged
       (`filtered: … below min-severity <sev>`).
-- [ ] `--baseline`/`.quorumignore` suprime por `fingerprint` **ou**
-      `correlationKey`; supressões são **sempre logadas** (nunca descartadas em
-      silêncio; log traz contagem de entradas e de itens suprimidos).
-- [ ] Linha de comentário (`#`) e linhas em branco no `.quorumignore` são
-      ignoradas corretamente.
+- [ ] `--baseline`/`.quorumignore` suppresses by `fingerprint` **or**
+      `correlationKey`; suppressions are **always logged** (never silently dropped;
+      the log carries the count of entries and of suppressed items).
+- [ ] A comment line (`#`) and blank lines in `.quorumignore` are ignored
+      correctly.
 
-### 2.6 Resolução de alias
+### 2.6 Alias resolution
 
-- [ ] Com rede: `CVE-…` (Trivy) e `GHSA-…` (Grype) do mesmo bug correlacionam
-      (alias local → cache `~/.cache/quorum/aliases.json` → OSV.dev, CVE
-      preferido). O id da OSV é **validado** e passa por `url.PathEscape`.
-- [ ] `--offline`: nenhuma chamada a OSV; degradação graciosa (usa aliases
-      locais + cache).
-- [ ] Falha de rede simulada não derruba o scan (degradação graciosa).
-- [ ] Cache de alias gravado com perm `0600` e carrega `schemaVersion`
-      compatível (arquivo corrompido/versão antiga é ignorado, não quebra).
+- [ ] With network: `CVE-…` (Trivy) and `GHSA-…` (Grype) for the same bug
+      correlate (local alias → cache `~/.cache/quorum/aliases.json` → OSV.dev, CVE
+      preferred). The OSV id is **validated** and passes through `url.PathEscape`.
+- [ ] `--offline`: no call to OSV; graceful degradation (uses local aliases +
+      cache).
+- [ ] A simulated network failure does not bring down the scan (graceful
+      degradation).
+- [ ] The alias cache is written with perm `0600` and loads a compatible
+      `schemaVersion` (a corrupted/old-version file is ignored, does not break).
+
+### 2.7 Advisory layer (only under `--advice`)
+
+- [ ] **Byte-identical without `--advice`**: the same scan with and without the
+      flag produces identical output (advisory is presentation-only; it never
+      touches `correlationKey`/`fingerprint`/`confidence`/severity/the gate).
+- [ ] Phase 0 attaches deterministic `Remediation`/`References` matched by
+      control/rule/category/type; no network needed.
+- [ ] Phase 2: lexical retrieval works with the digest-pinned corpus offline;
+      after `quorum advise-index`, `scan` auto-picks semantic retrieval.
+- [ ] `--advice-provider=local` degrades gracefully when the endpoint is
+      unreachable (report ships without AI advice, scan does not fail); reproducible
+      via `temperature=0` + fingerprint cache.
+- [ ] `--fix=suggest` only keeps a patch that **passes the verify-the-fix re-scan**
+      (finding gone + file still parses) and **never auto-applies**.
+- [ ] `--advice-provider=remote` sends **only the normalized finding** (titles,
+      paths, controls — never source), requires `--advice-allow-egress`, is blocked
+      by `--offline`, and refuses `--fix`.
+- [ ] Every AI attachment is labeled **"AI-generated, advisory only"**.
+- [ ] Metrics under `--advice` present when `--metrics` is used:
+      `quorum_advice_enriched{kind=remediation|references|recommendation}`,
+      `quorum_advice_provider{provider}`,
+      `quorum_advice_fix{stage=proposed|verified}` (verified/proposed = the
+      verify-the-fix rate).
 
 ---
 
-## 3. Checklist de Segurança
+## 3. Security Checklist
 
-Objetivo: tratar a própria cadeia do Quorum como _trust boundary_ e validar as
-garantias de supply chain (`DESIGN §12`). Cobre tanto o que o Quorum produz
-quanto o que ele consome (binários de scanners empacotados).
+Goal: treat Quorum's own chain as a _trust boundary_ and validate the supply-chain
+guarantees (`DESIGN §12`). Covers both what Quorum produces and what it consumes
+(packaged scanner binaries).
 
-### 3.1 Cadeia de suprimentos do release
+### 3.1 Release supply chain
 
-- [ ] Imagens são **assinadas keyless com cosign** (OIDC), sobre o **digest do
-      manifest**, com **retry** — verificar antes de usar:
+- [ ] Images are **keyless-signed with cosign** (OIDC), over the **manifest
+      digest**, with **retry** — verify before use:
   ```bash
   cosign verify ghcr.io/martinez1991/quorum-sec-scan:slim \
     --certificate-identity-regexp \
       "https://github.com/Martinez1991/quorum-sec-scan/.github/workflows/release.yml@.*" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
   ```
-- [ ] **Atestação SLSA build-provenance** presente e verificável (imagem):
+- [ ] **SLSA build-provenance attestation** present and verifiable (image):
   ```bash
   gh attestation verify oci://ghcr.io/martinez1991/quorum-sec-scan:full \
     --repo Martinez1991/quorum-sec-scan
   ```
-- [ ] **SBOM SPDX atestada** (`actions/attest-sbom`, via syft) verificável — em
-      adição à atestação `sbom: true` do BuildKit:
+- [ ] **Attested SPDX SBOM** (`actions/attest-sbom`, via syft) verifiable — in
+      addition to the `sbom: true` attestation from BuildKit:
   ```bash
   gh attestation verify oci://ghcr.io/martinez1991/quorum-sec-scan:full \
     --repo Martinez1991/quorum-sec-scan --predicate-type https://spdx.dev/Document
   ```
-- [ ] Binários nativos: `checksums.txt` + assinatura cosign
-      (`cosign verify-blob`) + atestação SLSA por `subject-checksums`
-      (`gh attestation verify quorum_<ver>_<os>_<arch>.tar.gz --repo …`) + SBOM
-      SPDX por-binário (GoReleaser/syft).
-- [ ] O próprio `release.yml` **re-verifica** a atestação (imagem e binário)
-      como step do release, com retry — um release com atestação quebrada deve
-      falhar.
+- [ ] Native binaries: `checksums.txt` + cosign signature
+      (`cosign verify-blob`) + SLSA attestation by `subject-checksums`
+      (`gh attestation verify quorum_<ver>_<os>_<arch>.tar.gz --repo …`) + per-binary
+      SPDX SBOM (GoReleaser/syft).
+- [ ] **Knowledge pack attested**: the advisory knowledge pack + crosswalk get a
+      SLSA build-provenance attestation each release (`release.yml` `knowledge`
+      job) — verify the corpus before trusting the advisory layer offline:
+  ```bash
+  gh attestation verify knowledge/owasp/corpus.yaml \
+    --repo Martinez1991/quorum-sec-scan
+  ```
+- [ ] `release.yml` itself **re-verifies** the attestation (image and binary) as a
+      release step, with retry — a release with a broken attestation must fail.
 
-### 3.2 Permissões e identidade do CI
+### 3.2 CI permissions and identity
 
-- [ ] `release.yml` mantém `permissions` mínimas:
+- [ ] `release.yml` keeps minimal `permissions`:
       `contents: read` (job `images`), `packages: write`,
-      `id-token: write` (cosign keyless), `attestations: write` (SLSA + SBOM).
-- [ ] Job `binaries` usa `contents: write` apenas para criar o release
-      (mais `id-token`/`attestations: write`).
-- [ ] Trigger de release **restrito a tags semver** `v[0-9]+.[0-9]+.[0-9]+` —
-      tags móveis (`v0`, `v0.7`, usadas para pin do action) **não** disparam
-      build; elas são avançadas por `tag-major.yml` no evento `release`.
+      `id-token: write` (cosign keyless), `attestations: write` (SLSA + SBOM +
+      knowledge pack).
+- [ ] Job `binaries` uses `contents: write` only to create the release
+      (plus `id-token`/`attestations: write`).
+- [ ] The release trigger is **restricted to semver tags** `v[0-9]+.[0-9]+.[0-9]+` —
+      moving tags (`v0`, `v0.8`, used to pin the action) do **not** trigger a
+      build; they are advanced by `tag-major.yml` on the `release` event.
 
-### 3.3 GitHub Action composite (`action.yml`)
+### 3.3 Composite GitHub Action (`action.yml`)
 
-- [ ] Por padrão `verify: "true"` → cosign-verifica a imagem `:full` **antes**
-      de rodá-la (instala cosign se ausente).
-- [ ] Em produção, `image` é fixada por `@sha256:<digest>` (não tag móvel) e o
-      action é pinado por `@<sha>`.
-- [ ] `docker-socket` revisado: para `type: image` o socket
-      `/var/run/docker.sock` é **auto-montado** (evita falso-zero ao escanear
-      imagem local recém-buildada); `off` desliga mesmo em image, `true` força
-      em outros tipos. Sem o socket, um scan de imagem local emite **warning**.
-- [ ] Inputs de passthrough (`trivy-args`, `grype-args`, `checkov-args`,
-      `kics-args`, `dockle-args`, `kubescape-args`) revisados — podem carregar
-      **segredos** (ex.: `checkov --bc-api-key` para Prisma/Bridgecrew) e por
-      isso **não** são ecoados no log.
-- [ ] Inputs sensíveis (`baseline`, `crosswalk`, `offline`) revisados quanto a
-      impacto de segurança (ex.: baseline não está suprimindo risco real).
+- [ ] By default `verify: "true"` → cosign-verifies the `:full` image **before**
+      running it (installs cosign if absent).
+- [ ] In production, `image` is pinned by `@sha256:<digest>` (not a moving tag) and
+      the action is pinned by `@<sha>`.
+- [ ] `docker-socket` reviewed: for `type: image` the socket
+      `/var/run/docker.sock` is **auto-mounted** (avoids a false-zero when scanning
+      a freshly-built local image); `off` disables even for image, `true` forces it
+      for other types. Without the socket, a local-image scan emits a **warning**.
+- [ ] Passthrough inputs (`trivy-args`, `grype-args`, `checkov-args`,
+      `kics-args`, `dockle-args`, `kubescape-args`) reviewed — they can carry
+      **secrets** (e.g. `checkov --bc-api-key` for Prisma/Bridgecrew) and so are
+      **not** echoed in the log.
+- [ ] Advisory inputs reviewed: `advice`, `advice-provider`, `advice-endpoint`,
+      `advice-model`, `advice-embed-model`, `advice-max`, `advice-cache`,
+      `advice-allow-egress`, `advice-api-key`, `fix`. For `local` the action
+      auto-adds `host-gateway`; for `remote` the `advice-api-key` is forwarded via
+      **env** (never on the command line) and egress needs explicit consent.
+- [ ] Sensitive inputs (`baseline`, `crosswalk`, `offline`) reviewed for security
+      impact (e.g. a baseline is not suppressing a real risk).
 
-### 3.4 Binários de scanners empacotados (imagem `:full`)
+### 3.4 Packaged scanner binaries (`:full` image)
 
-- [ ] Reconhecido que os binários OSS empacotados **fazem parte do trust
-      boundary** do consumidor (`THIRD_PARTY_NOTICES.md` lista as licenças).
-- [ ] Bases da imagem **pinadas por `@sha256`**; downloads de scanners
-      (`kubescape`, `tfsec`, `terrascan`, `regula`, `conftest`) **verificados por
-      checksum** no `Dockerfile.full`.
-- [ ] DB do Grype **pré-cacheado** na `:full`, de fonte confiável (Anchore),
-      buildado com `GRYPE_DB_VALIDATE_AGE=false` (não expira em runners sem
-      egress) — a versão acompanha o schema suportado.
+- [ ] Acknowledged that the packaged OSS binaries **are part of the consumer's
+      trust boundary** (`THIRD_PARTY_NOTICES.md` lists the licenses).
+- [ ] Image bases **pinned by `@sha256`**; scanner downloads
+      (`kubescape`, `tfsec`, `terrascan`, `regula`, `conftest`) **verified by
+      checksum** in `Dockerfile.full`.
+- [ ] Grype DB **pre-cached** in `:full`, from a trusted source (Anchore),
+      built with `GRYPE_DB_VALIDATE_AGE=false` (does not expire on runners without
+      egress) — the version matches the supported schema.
 
-### 3.5 Comportamento seguro por padrão (hardening)
+### 3.5 Secure by default (hardening)
 
-- [ ] `--offline` disponível para ambientes sem egress (desliga OSV).
-- [ ] Argument injection barrado: alvo iniciando com `-` é **recusado**
-      (usar `./-nome`).
-- [ ] Caps de DoS ativos: `QUORUM_MAX_OUTPUT_BYTES` (512 MiB) e
-      `QUORUM_MAX_TARGET_BYTES` (20 GiB) — override/disable por env.
-- [ ] `--output` normalizado (`filepath.Clean`) e escrito com perm `0600`;
-      métricas com `0644`.
-- [ ] Supressões (`--baseline`, `--min-severity`) são auditáveis: sempre logadas;
-      revisão garante que nenhuma entrada está mascarando finding ativo.
-- [ ] Cache de alias (`~/.cache/quorum/aliases.json`, perm `0600`, com
-      `schemaVersion`) tratado como dado não confiável/derivado (pode ser apagado
-      sem perda de correção).
-- [ ] Segredo do Trivy (`Match`) **redigido** — o relatório não vaza credencial.
-- [ ] Falsos negativos por **mount malformado** são prevenidos (ver
-      checklist 5.1) — um `/work` vazio reporta 0 findings.
+- [ ] `--offline` available for egress-less environments (turns off OSV **and**
+      blocks `--advice-provider=remote`).
+- [ ] AI egress is **off by default and opt-in**: `--advice-provider=remote`
+      requires explicit `--advice-allow-egress`, sends **only the normalized
+      finding** (never source), and refuses `--fix`. `--advice-provider=local` and
+      the deterministic phases never leave the host.
+- [ ] Argument injection blocked: a target starting with `-` is **refused**
+      (use `./-name`).
+- [ ] DoS caps active: `QUORUM_MAX_OUTPUT_BYTES` (512 MiB) and
+      `QUORUM_MAX_TARGET_BYTES` (20 GiB) — override/disable by env.
+- [ ] `--output` normalized (`filepath.Clean`) and written with perm `0600`;
+      metrics with `0644`.
+- [ ] Suppressions (`--baseline`, `--min-severity`) are auditable: always logged;
+      review ensures no entry is masking an active finding.
+- [ ] Alias cache (`~/.cache/quorum/aliases.json`, perm `0600`, with
+      `schemaVersion`) treated as untrusted/derived data (can be deleted without
+      loss of correctness); the advisory cache (`--advice-cache`) is likewise
+      derived and safe to delete.
+- [ ] The Trivy secret (`Match`) is **redacted** — the report does not leak a
+      credential.
+- [ ] False negatives from a **malformed mount** are prevented (see
+      checklist 5.1) — an empty `/work` reports 0 findings.
 
 ---
 
-## 4. Checklist de Deploy/Release
+## 4. Deploy/Release Checklist
 
-Objetivo: executar um release reprodutível e assinado. O release é disparado por
-**push de uma tag semver** `vX.Y.Z`; o `release.yml` constrói/publica imagens
-(`:full`, `:slim`) e binários (GoReleaser), assina e atesta tudo (cosign + SLSA +
-SBOM SPDX).
+Goal: run a reproducible, signed release. The release is triggered by a **push of a
+semver tag** `vX.Y.Z`; `release.yml` builds/publishes images (`:full`, `:slim`) and
+binaries (GoReleaser), signs and attests everything (cosign + SLSA + SBOM SPDX +
+knowledge pack).
 
-### 4.1 Pré-tag
+### 4.1 Pre-tag
 
-- [ ] `main` está verde (`ci.yml` + `e2e.yml`) no commit a ser taggeado.
-- [ ] Versão escolhida segue **semver estrito** `vX.Y.Z` (ex.: `v0.7.4`) — o
-      `release.yml` só dispara para `v[0-9]+.[0-9]+.[0-9]+`.
-- [ ] CHANGELOG/notas conferidos; GoReleaser tem **histórico completo**
-      (`fetch-depth: 0`) para gerar o changelog.
-- [ ] Crosswalk empacotado revisado (`crosswalk/{aws,azure,gcp,k8s}.yaml`) — vai
-      bundled em `/opt/quorum/crosswalk` nas imagens e nos binários.
-- [ ] Políticas Rego em `./policy` (se houver) revisadas — vão junto para uso do
-      `conftest`.
+- [ ] `main` is green (`ci.yml` + `e2e.yml`) on the commit to be tagged.
+- [ ] The chosen version follows **strict semver** `vX.Y.Z` (e.g. `v0.8.3`) — the
+      `release.yml` only fires for `v[0-9]+.[0-9]+.[0-9]+`.
+- [ ] CHANGELOG/notes checked; GoReleaser has **full history**
+      (`fetch-depth: 0`) to generate the changelog.
+- [ ] The packaged crosswalk reviewed (`crosswalk/{aws,azure,gcp,k8s}.yaml`) — it
+      is bundled into `/opt/quorum/crosswalk` in the images and binaries.
+- [ ] Rego policies in `./policy` (if any) reviewed — they ship along for `conftest`
+      use.
+- [ ] The advisory knowledge pack reviewed (`knowledge/*.yaml`,
+      `knowledge/owasp/corpus.yaml`) — the corpus **digest pin** is intact and the
+      pack ships bundled for offline Phase 0/2.
 
-### 4.2 Disparo do release
+### 4.2 Triggering the release
 
-- [ ] Tag criada e enviada:
+- [ ] Tag created and pushed:
   ```bash
-  git tag v0.7.4
-  git push origin v0.7.4
+  git tag v0.8.3
+  git push origin v0.8.3
   ```
-- [ ] Workflow `release.yml` iniciou para a tag (não para uma tag móvel).
+- [ ] The `release.yml` workflow started for the tag (not for a moving tag).
 
-### 4.3 Imagens (job `images`)
+### 4.3 Images (job `images`)
 
-- [ ] **`:full`** publicada em `linux/amd64` com tags
-      `:full`, `:<version>`, `:<version>-full`, `:latest` (todos os 12 scanners
-      empacotados; DB do Grype pré-cacheado).
-- [ ] **`:slim`** publicada em `linux/amd64,linux/arm64` com tags
-      `:slim`, `:<version>-slim` (apenas orquestrador).
-- [ ] `provenance: true` e `sbom: true` no build-push (BuildKit).
-- [ ] `cosign sign` (com retry) aplicado ao **digest do manifest** (cobre todas
-      as tags que apontam para ele).
-- [ ] `actions/attest-build-provenance` gerou e enviou a atestação SLSA ao GHCR.
-- [ ] `actions/attest-sbom` gerou e enviou a **SBOM SPDX atestada** (syft →
+- [ ] **`:full`** published on `linux/amd64` with tags
+      `:full`, `:<version>`, `:<version>-full`, `:latest` (all 12 scanners
+      packaged; Grype DB pre-cached).
+- [ ] **`:slim`** published on `linux/amd64,linux/arm64` with tags
+      `:slim`, `:<version>-slim` (orchestrator only).
+- [ ] `provenance: true` and `sbom: true` on the build-push (BuildKit).
+- [ ] `cosign sign` (with retry) applied to the **manifest digest** (covers all the
+      tags that point to it).
+- [ ] `actions/attest-build-provenance` generated and pushed the SLSA attestation to
+      GHCR.
+- [ ] `actions/attest-sbom` generated and pushed the **attested SPDX SBOM** (syft →
       `sbom.spdx.json`).
-- [ ] Step **"Verify provenance attestation"** passou (re-verificação fim a fim,
-      com retry).
+- [ ] The **"Verify provenance attestation"** step passed (end-to-end re-check,
+      with retry).
 
-### 4.4 Binários (job `binaries`, só em tag)
+### 4.4 Binaries (job `binaries`, tag-only)
 
-- [ ] GoReleaser publicou archives por OS/arch + `checksums.txt` + assinatura
-      cosign, com SBOMs SPDX por-binário (syft).
-- [ ] Atestação SLSA por `subject-checksums: dist/checksums.txt` gerada.
-- [ ] Step de verificação ("spot-check" de um artefato) passou (com retry).
+- [ ] GoReleaser published archives per OS/arch + `checksums.txt` + cosign
+      signature, with per-binary SPDX SBOMs (syft).
+- [ ] SLSA attestation by `subject-checksums: dist/checksums.txt` generated.
+- [ ] The verification step ("spot-check" of one artifact) passed (with retry).
 
-### 4.5 GitHub Action / tag móvel
+### 4.5 Knowledge pack (job `knowledge`)
 
-- [ ] Tag móvel `v0` (e `v0.7`) **auto-avançada** por `tag-major.yml` no evento
-      `release` — pin do action `uses: Martinez1991/quorum-sec-scan@v0`.
-- [ ] Mover `v0`/`v0.7` **não** dispara um novo build de release (trigger é
-      restrito a semver).
+- [ ] The advisory knowledge pack + crosswalk got a **SLSA build-provenance
+      attestation** this release — verify before trusting the advisory layer:
+  ```bash
+  gh attestation verify knowledge/owasp/corpus.yaml \
+    --repo Martinez1991/quorum-sec-scan
+  ```
 
-### 4.6 Validação pós-publicação (do lado do consumidor)
+### 4.6 GitHub Action / moving tag
 
-- [ ] `cosign verify` da imagem recém-publicada OK (ver 3.1).
-- [ ] `gh attestation verify` da imagem (provenance **e** SBOM) e de um binário OK.
-- [ ] `docker run --rm … :full list-scanners` lista os 12 scanners empacotados.
-- [ ] Smoke real: scan de um alvo conhecido produz consenso (`detectionCount > 1`
-      em pelo menos um finding).
+- [ ] Moving tag `v0` (and `v0.8`) **auto-advanced** by `tag-major.yml` on the
+      `release` event — action pin `uses: Martinez1991/quorum-sec-scan@v0`.
+- [ ] Moving `v0`/`v0.8` does **not** trigger a new release build (the trigger is
+      semver-restricted).
+
+### 4.7 Post-publication validation (consumer side)
+
+- [ ] `cosign verify` of the freshly-published image OK (see 3.1).
+- [ ] `gh attestation verify` of the image (provenance **and** SBOM), of a binary,
+      and of the knowledge corpus OK.
+- [ ] `docker run --rm … :full list-scanners` lists the 12 packaged scanners.
+- [ ] Real smoke: a scan of a known target produces consensus (`detectionCount > 1`
+      on at least one finding).
 
 ```mermaid
 sequenceDiagram
@@ -402,140 +495,164 @@ sequenceDiagram
     REL->>Sigstore: cosign sign (digest, keyless, retry)
     REL->>GHCR: attest SLSA build-provenance
     REL->>GHCR: attest SBOM SPDX (syft)
+    REL->>GHCR: attest knowledge pack (SLSA)
     REL->>GHCR: gh attestation verify (re-check, retry) ✓
-    REL->>GH: GoReleaser release (binários + checksums + sig + SBOM)
-    GH->>GH: tag-major.yml avança v0 / v0.7
+    REL->>GH: GoReleaser release (binaries + checksums + sig + SBOM)
+    GH->>GH: tag-major.yml advances v0 / v0.8
 ```
 
 ---
 
-## 5. Checklist de Produção/Operação
+## 5. Production/Operation Checklist
 
-Objetivo: rodar o Quorum corretamente em pipelines, evitar o falso negativo
-clássico (mount errado / socket ausente) e operar o gate com confiança.
-Aplica-se a `docker run` direto, ao `container:`/CI, e à action composite.
+Goal: run Quorum correctly in pipelines, avoid the classic false negative (wrong
+mount / missing socket) and operate the gate with confidence. Applies to a direct
+`docker run`, to `container:`/CI, and to the composite action.
 
-### 5.1 Mount correto e socket Docker (o erro nº 1)
+### 5.1 Correct mount and Docker socket (the #1 mistake)
 
-- [ ] Fonte montada em **`/work`** com o **dois-pontos** do separador
-      `host:container` correto:
+- [ ] Source mounted at **`/work`** with the correct **colon** of the
+      `host:container` separator:
   - [ ] Linux/macOS: `-v "$PWD:/work"`
   - [ ] PowerShell: `-v "${PWD}:/work"`
   - [ ] cmd.exe: `-v "%cd%:/work"`
-- [ ] **Não** usar mount malformado tipo `-v "%cd%/work"` (sem `:`), que monta
-      `/work` vazio → reporta **0 findings** para tudo (falso negativo).
-- [ ] Workdir do container coerente (`-w /work`) quando o alvo é `.`.
-- [ ] **Scan de imagem local** (`--type image` de uma imagem recém-buildada):
-      montar o socket do daemon do host, senão a imagem é invisível de dentro do
-      container → falso-zero:
+- [ ] Do **not** use a malformed mount like `-v "%cd%/work"` (no `:`), which mounts
+      an empty `/work` → reports **0 findings** for everything (false negative).
+- [ ] Container workdir coherent (`-w /work`) when the target is `.`.
+- [ ] **Local image scan** (`--type image` of a freshly-built image):
+      mount the host daemon socket, otherwise the image is invisible from inside the
+      container → false-zero:
   - [ ] `docker run`: `-v /var/run/docker.sock:/var/run/docker.sock`.
-  - [ ] Action: auto-montado para `type: image` (opt-out `docker-socket: "off"`,
-        force com `"true"`).
-- [ ] Validação anti-falso-negativo: confirmar no resumo que scanners estão
-      `ran` (não `unavailable`) e que o número de arquivos analisados faz
-      sentido.
+  - [ ] Action: auto-mounted for `type: image` (opt-out `docker-socket: "off"`,
+        force with `"true"`).
+- [ ] Anti-false-negative validation: confirm in the summary that scanners are
+      `ran` (not `unavailable`) and that the number of analyzed files makes sense.
 
-### 5.2 Verificação antes de executar
+### 5.2 Verify before running
 
-- [ ] Imagem **cosign-verificada** antes do uso (ou `verify: true` na action) —
-      ver 3.1.
-- [ ] **SLSA + SBOM** verificadas quando a política exige (`gh attestation
-      verify` para provenance e para SBOM SPDX).
-- [ ] Em produção, imagem pinada por `@sha256:<digest>` e action por `@<sha>`.
+- [ ] Image **cosign-verified** before use (or `verify: true` in the action) — see
+      3.1.
+- [ ] **SLSA + SBOM** verified when policy requires it (`gh attestation verify` for
+      provenance and for the SPDX SBOM); verify the **knowledge corpus** attestation
+      when relying on the offline advisory layer.
+- [ ] In production, the image is pinned by `@sha256:<digest>` and the action by
+      `@<sha>`.
 
-### 5.3 Configuração do scan
+### 5.3 Scan configuration
 
-- [ ] `--type` correto (`image|repo|k8s`) ou confirmado que a inferência
-      (path existente → `repo`, senão `image`) acerta o alvo.
-- [ ] `--scanners` define o pool desejado (ou omitido para todos que suportam o
-      alvo) — lembrar que `grype` não faz `k8s` e `dockle`/`kube-score` são
+- [ ] Correct `--type` (`image|repo|k8s`) or confirmed that inference (existing path
+      → `repo`, otherwise `image`) hits the right target.
+- [ ] `--scanners` sets the desired pool (or is omitted for all that support the
+      target) — remember that `grype` does not do `k8s` and `dockle`/`kube-score` are
       single-target.
-- [ ] `--crosswalk`: usando o bundled `/opt/quorum/crosswalk` (auto-detectado na
-      imagem quando `./crosswalk` ausente) ou apontando mapeamentos próprios; log
-      inicial mostra `crosswalk=N rules (<dir>)`.
-- [ ] `conftest`: políticas Rego em `./policy` (ou
-      `QUORUM_CONFTEST_ARGS="--policy <dir>"`) — sem elas o scanner fica
-      `error`, o que é esperado.
-- [ ] Passthrough por scanner via `QUORUM_<SCANNER>_ARGS` quando precisar ampliar
-      cobertura ou destravar políticas
-      (ex.: `QUORUM_CHECKOV_ARGS="--bc-api-key <key> …"`). Tratar como
-      **segredo** (não ecoar).
-- [ ] `--timeout` por scanner adequado ao runner (default `5m`); se houver
-      `unavailable` por probe (60s) lento/OOM, **aumentar memória** do container
-      ou reduzir `--scanners`.
-- [ ] Caps de DoS ajustados se necessário: `QUORUM_MAX_OUTPUT_BYTES` (512 MiB),
+- [ ] `--crosswalk`: using the bundled `/opt/quorum/crosswalk` (auto-detected in the
+      image when `./crosswalk` is absent) or pointing at your own mappings; the
+      initial log shows `crosswalk=N rules (<dir>)`.
+- [ ] `conftest`: Rego policies in `./policy` (or
+      `QUORUM_CONFTEST_ARGS="--policy <dir>"`) — without them the scanner is
+      `error`, which is expected.
+- [ ] Per-scanner passthrough via `QUORUM_<SCANNER>_ARGS` when you need to broaden
+      coverage or unlock policies
+      (e.g. `QUORUM_CHECKOV_ARGS="--bc-api-key <key> …"`). Treat as a
+      **secret** (do not echo).
+- [ ] `--timeout` per scanner suited to the runner (default `5m`); if there is
+      `unavailable` from a slow/OOM probe (60s), **increase the container memory** or
+      reduce `--scanners`.
+- [ ] DoS caps adjusted if needed: `QUORUM_MAX_OUTPUT_BYTES` (512 MiB),
       `QUORUM_MAX_TARGET_BYTES` (20 GiB).
 
-### 5.4 Gate de build
+### 5.4 Build gate
 
-- [ ] `--fail-on <sev>` definido conforme política (gate dispara exit `1`).
-- [ ] Pipeline trata os exit codes corretamente: `0` ok · `1` gate · `2` erro
-      (não confundir `1` com `2`).
-- [ ] `--min-severity` usado para reduzir ruído sem mascarar o gate (revisar que
-      o limiar não esconde a severidade de `--fail-on`).
+- [ ] `--fail-on <sev>` set per policy (the gate fires exit `1`).
+- [ ] The pipeline handles the exit codes correctly: `0` ok · `1` gate · `2` error
+      (do not confuse `1` with `2`).
+- [ ] `--min-severity` used to reduce noise without masking the gate (review that
+      the threshold does not hide the `--fail-on` severity).
 
-### 5.5 Baseline e triagem contínua
+### 5.5 Baseline and continuous triage
 
-- [ ] `.quorumignore` versionado, com **um fingerprint/correlationKey por
-      linha** e comentário de justificativa + data de revisão.
-- [ ] Fingerprints copiados do próprio relatório
-      (`partialFingerprints["quorum/v1"]` no SARIF / `fingerprint` no JSON).
-- [ ] Supressões revisadas periodicamente (toda supressão é logada — auditar o
-      log do CI).
+- [ ] `.quorumignore` versioned, with **one fingerprint/correlationKey per line** +
+      a justification comment + a revision date.
+- [ ] Fingerprints copied from the report itself
+      (`partialFingerprints["quorum/v1"]` in SARIF / `fingerprint` in JSON).
+- [ ] Suppressions reviewed periodically (every suppression is logged — audit the
+      CI log).
 
-### 5.6 Integração, artefatos e telemetria
+### 5.6 Integration, artifacts and telemetry
 
-- [ ] SARIF publicado para GitHub code scanning / DefectDojo (dedupe grátis via
+- [ ] SARIF published to GitHub code scanning / DefectDojo (free dedupe via
       `partialFingerprints`).
-- [ ] Relatório (`-o quorum.sarif`/`.json`/`.xml`, perm `0600`) salvo como
-      artefato do pipeline (sempre, inclusive em falha de gate).
-- [ ] `--metrics <arquivo>` exportado para o **textfile collector do
-      Prometheus** quando houver observabilidade (contagens por scanner/severidade).
-- [ ] `--log-format json` habilitado quando o agregador de logs consome NDJSON.
-- [ ] Ambiente sem egress: `--offline` ativado (desliga OSV; consenso de alias
-      cai para cache local). DB do Grype na `:full` não expira.
+- [ ] The report (`-o quorum.sarif`/`.json`/`.xml`, perm `0600`) saved as a
+      pipeline artifact (always, including on a gate failure).
+- [ ] `--metrics <file>` exported to the **Prometheus textfile collector** when
+      observability exists (counts per scanner/severity; plus
+      `quorum_advice_*` when `--advice` is on).
+- [ ] `--log-format json` enabled when the log aggregator consumes NDJSON.
+- [ ] Egress-less environment: `--offline` on (turns off OSV **and** blocks remote
+      advice; alias consensus falls back to the local cache). Grype DB on `:full`
+      does not expire.
 
-### 5.7 Operação e diagnóstico
+### 5.7 Optional advisory layer
 
-- [ ] Resumo do stderr (`── quorum summary ──`) inspecionado: status por
-      scanner, contagem multi-detected, severidades, `elapsed`.
-- [ ] Status `unavailable`/`timeout`/`error` tratados como sinal — não como
-      "limpo". Lembrar: **"0 findings is not proof of safety"**.
-- [ ] Em OOM (`version probe killed`/`signal: killed` ou output acima do cap):
-      aumentar limite de memória do container ou o cap.
-- [ ] `quorum list-scanners` usado para confirmar quais dos 12 adapters estão
-      registrados/empacotados na imagem em uso.
+- [ ] Advisory is **off by default**; enable with `--advice` when you want
+      human-readable remediation/references attached — output stays presentation-only
+      and never changes the gate.
+- [ ] Phase 0/2 run **offline and deterministically** (curated templates + the
+      digest-pinned OWASP corpus); `quorum advise-index` embeds the corpus for
+      semantic retrieval, preserving the pin.
+- [ ] `--advice-provider=local` points at an on-host OpenAI-compatible endpoint
+      (e.g. Ollama via `--advice-endpoint`); reproducible (`temperature=0` +
+      `--advice-cache`); degrades gracefully if the model is unreachable.
+- [ ] `--advice-provider=remote` used **only with explicit consent**
+      (`--advice-allow-egress`, `QUORUM_ADVICE_API_KEY`), is blocked by `--offline`,
+      refuses `--fix`, and sends only the normalized finding.
+- [ ] `--fix=suggest` proposals are treated as **suggestions only** (verify-the-fix
+      re-scan, never auto-applied); a human still reviews and applies them.
+- [ ] Every AI attachment is read as **"AI-generated, advisory only"**.
+
+### 5.8 Operation and diagnosis
+
+- [ ] The stderr summary (`── quorum summary ──`) inspected: per-scanner status,
+      multi-detected count, severities, `elapsed`.
+- [ ] `unavailable`/`timeout`/`error` statuses treated as a signal — not as
+      "clean". Remember: **"0 findings is not proof of safety"**.
+- [ ] On OOM (`version probe killed`/`signal: killed` or output above the cap):
+      raise the container memory limit or the cap.
+- [ ] `quorum list-scanners` used to confirm which of the 12 adapters are
+      registered/packaged in the image in use.
 
 ---
 
-## Premissas
+## Assumptions
 
-- **Versão de referência:** documentação escrita para o Quorum **v0.7.4**
-  (revisão 2026-07-04), com base no estado atual do repositório (`README.md`,
-  `DESIGN.md`, `cmd/quorum/{root,scan}.go`, `internal/adapter/*.go`,
-  `internal/orchestrator/orchestrator.go`,
-  `.github/workflows/{ci,e2e,release,tag-major}.yml`, `action.yml`,
-  `Dockerfile.full`, `.goreleaser.yaml`, `crosswalk/*.yaml`). Itens marcados como
-  comportamento (exit codes, status, flags, env) refletem o código **as-is**.
-- **Escopo do produto:** assume-se CLI/Docker only. Itens de checklist que em
-  templates enterprise tratariam de frontend web, banco relacional, API REST ou
-  IA/LLM são **N/A** por design e foram deliberadamente omitidos (não há
-  superfície correspondente no código).
-- **Owner/repo:** os comandos de verificação usam
-  `ghcr.io/martinez1991/quorum-sec-scan` e
-  `Martinez1991/quorum-sec-scan`, conforme `README.md`/`action.yml`/`release.yml`.
-  Em forks, ajustar owner/identidade do certificado cosign.
-- **Ambiente de produção típico:** assume-se execução em pipeline CI/CD
-  (GitHub Actions, GitLab CI ou `docker run`), não em runtime de cluster — o
-  Quorum não tem componente residente. Itens de "Produção/Operação" referem-se à
-  operação do scanner em pipeline. RBAC via kubescape segue **single-engine**
-  (precisa de contexto de cluster) e está documentado como tal.
-- **Plataformas:** `:full` é `linux/amd64` apenas (binários de scanner são
-  amd64); `:slim` cobre `amd64`+`arm64`. Checklists de mount/execução assumem um
-  host capaz de rodar a imagem alvo (ex.: emulação para arm64).
-- **Probe de versão:** o valor de 60s (`Options.ProbeTime`/`defaultProbeTime`) é
-  tratado como fixo; se exposto via flag em versões futuras, o item 5.3 deve ser
-  atualizado.
-- **Versão no binário:** `main.version` tem default `0.1.0` sobrescrito em
-  build-time via `-ldflags "-X main.version=…"` no release; a v0.7.4 aqui refere-se
-  à versão publicada do produto, não a um literal hard-coded no código.
+- **Reference version:** documentation written for Quorum **v0.8.3**
+  (revision 2026-07-04), based on the current state of the repository (`README.md`,
+  `DESIGN.md`, `cmd/quorum/{root,scan,advise_index}.go`, `internal/adapter/*.go`,
+  `internal/orchestrator/orchestrator.go`, `internal/{enrich,rag,advisor,evals}`,
+  `knowledge/*.yaml`, `.github/workflows/{ci,e2e,release,tag-major}.yml`,
+  `action.yml`, `Dockerfile.full`, `.goreleaser.yaml`, `crosswalk/*.yaml`). Items
+  marked as behavior (exit codes, status, flags, env) reflect the code **as-is**.
+- **Product scope:** CLI/Docker only is assumed. Checklist items that in enterprise
+  templates would deal with a web frontend, relational database or REST API are
+  **N/A** by design and were deliberately omitted (there is no corresponding surface
+  in the code). AI/LLM is **not** out of scope, but it lives strictly in the
+  **opt-in advisory layer** (off by default, presentation-only); the deterministic
+  core has no AI.
+- **Owner/repo:** the verification commands use
+  `ghcr.io/martinez1991/quorum-sec-scan` and
+  `Martinez1991/quorum-sec-scan`, as in `README.md`/`action.yml`/`release.yml`.
+  In forks, adjust the owner/cosign certificate identity.
+- **Typical production environment:** execution in a CI/CD pipeline is assumed
+  (GitHub Actions, GitLab CI or `docker run`), not a cluster runtime — Quorum has no
+  resident component. "Production/Operation" items refer to operating the scanner in
+  a pipeline. RBAC via kubescape is **single-engine** (needs cluster context) and is
+  documented as such.
+- **Platforms:** `:full` is `linux/amd64` only (scanner binaries are amd64); `:slim`
+  covers `amd64`+`arm64`. Mount/execution checklists assume a host capable of
+  running the target image (e.g. emulation for arm64).
+- **Version probe:** the 60s value (`Options.ProbeTime`/`defaultProbeTime`) is
+  treated as fixed; if exposed via a flag in future versions, item 5.3 must be
+  updated.
+- **Version in the binary:** `main.version` defaults to `0.1.0`, overridden at
+  build-time via `-ldflags "-X main.version=…"` in the release; v0.8.3 here refers to
+  the published product version, not a literal hard-coded in the code.

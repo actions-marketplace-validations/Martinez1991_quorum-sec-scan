@@ -1,95 +1,99 @@
-# Frontend / Experiência de Terminal
+# Frontend / Terminal Experience
 
-> **Versão:** v0.7.4 · **Revisão:** 2026-07-04
+> **Version:** v0.8.3 · **Revision:** 2026-07-04
 
-O Quorum **não possui frontend gráfico** (web, desktop ou mobile). Ele é, por
-design, uma ferramenta **CLI/Docker** orientada a CI/CD: "configure via flags,
+Quorum **has no graphical frontend** (web, desktop or mobile). It is, by
+design, a **CLI/Docker** tool oriented toward CI/CD: "configure via flags,
 gate via exit code. No panel, no daemon" ([`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go)).
-A "interface de usuário" do Quorum é, portanto, a **experiência de terminal**:
-logs de progresso em `stderr` (em texto `[quorum] …` ou, a partir da v0.7.4, em
-**JSON estruturado** via `--log-format json`), uma tabela de _summary_ ao final,
-_exit codes_ determinísticos para gating, e o artefato SARIF — que, quando
-consumido pelo GitHub Code Scanning, vira a superfície visual mais próxima de
-uma GUI. Este documento descreve essa UX como ela existe no código (as-is),
-trata o que não existe como **N/A** com justificativa, e separa claramente
-eventuais propostas futuras.
+Quorum's "user interface" is, therefore, the **terminal experience**:
+progress logs on `stderr` (as `[quorum] …` text or, since v0.7.4, as
+**structured JSON** via `--log-format json`), a _summary_ table at the end,
+deterministic _exit codes_ for gating, and the SARIF artifact — which, when
+consumed by GitHub Code Scanning, becomes the visual surface closest to a
+GUI. This document describes that UX as it exists in the code (as-is),
+treats what does not exist as **N/A** with justification, and clearly
+separates any future proposals.
 
 ---
 
-## 1. Veredito: GUI / Web — N/A
+## 1. Verdict: GUI / Web — N/A
 
-| Item de template típico                     | Status | Justificativa técnica (as-is)                                                                                                      |
+| Typical template item                       | Status | Technical justification (as-is)                                                                                                   |
 | ------------------------------------------- | :----: | -------------------------------------------------------------------------------------------------------------------------------- |
-| SPA / aplicação web (React, Vue, etc.)      |  N/A   | Não há código de UI no repositório. O binário é um CLI Cobra (`cmd/quorum`). `main()` apenas executa o comando raiz e sai.        |
-| Servidor HTTP / API REST que sirva uma UI   |  N/A   | Não há servidor; não há `net/http` handlers de aplicação. O Quorum é _stateless_ e _one-shot_: roda, emite relatório, encerra.    |
-| Painel/dashboard, daemon, _long-running_    |  N/A   | Princípio explícito: "No panel, no daemon" ([`root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go)). Cada invocação é um processo efêmero.            |
-| Autenticação / contas / sessões de usuário  |  N/A   | Não há multiusuário nem persistência de sessão. A única persistência é o cache local de aliases (`~/.cache/quorum/aliases.json`, criado com permissão `0600`). |
-| Componentes visuais, CSS, design system web |  N/A   | A renderização é texto puro em `stderr`/`stdout`. Sem ANSI/cores no código Go.                                                    |
-| Responsividade / breakpoints / mobile       |  N/A   | Conceito de viewport não se aplica a um TUI não-interativo. Ver [§8 Responsividade](#8-responsividade--na).                       |
+| SPA / web application (React, Vue, etc.)    |  N/A   | There is no UI code in the repository. The binary is a Cobra CLI (`cmd/quorum`). `main()` merely runs the root command and exits. |
+| HTTP server / REST API serving a UI         |  N/A   | There is no server; there are no application `net/http` handlers. Quorum is _stateless_ and _one-shot_: it runs, emits a report, exits. |
+| Panel/dashboard, daemon, _long-running_     |  N/A   | Explicit principle: "No panel, no daemon" ([`root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go)). Each invocation is an ephemeral process.        |
+| Authentication / accounts / user sessions   |  N/A   | There is no multi-user support nor session persistence. The only persistence is the local alias cache (`~/.cache/quorum/aliases.json`, created with permission `0600`). |
+| Visual components, CSS, web design system   |  N/A   | Rendering is plain text on `stderr`/`stdout`. No ANSI/colors in the Go code.                                                      |
+| Responsiveness / breakpoints / mobile       |  N/A   | The viewport concept does not apply to a non-interactive TUI. See [§8 Responsiveness](#8-responsiveness--na).                     |
 
-> **Por que isso é uma decisão, não uma lacuna.** O alvo do Quorum é o _runner_
-> de CI/CD e o terminal do desenvolvedor. Um painel web exigiria
-> servidor, estado, autenticação e superfície de ataque — tudo contrário ao
-> modelo de ameaça de uma ferramenta de segurança que roda dentro do pipeline.
-> A "visualização" rica é delegada a sistemas já existentes (GitHub Code
-> Scanning, qualquer viewer SARIF), via o artefato SARIF padronizado.
+> **Why this is a decision, not a gap.** Quorum's target is the CI/CD _runner_
+> and the developer's terminal. A web panel would require a
+> server, state, authentication and attack surface — all contrary to the
+> threat model of a security tool that runs inside the pipeline. Rich
+> "visualization" is delegated to systems that already exist (GitHub Code
+> Scanning, any SARIF viewer), via the standardized SARIF artifact.
 
-A superfície visual mais próxima de uma GUI é tratada em
-[§11 GitHub Code Scanning](#11-github-code-scanning-como-superfície-visual).
+The visual surface closest to a GUI is covered in
+[§11 GitHub Code Scanning](#11-github-code-scanning-as-the-visual-surface).
 
-### 1.1 Comandos disponíveis (superfície CLI)
+### 1.1 Available commands (CLI surface)
 
-A CLI expõe exatamente dois subcomandos, ambos não-interativos:
+The CLI exposes exactly three subcommands, all non-interactive:
 
-| Comando                 | Função                                                                                           |
+| Command                 | Function                                                                                          |
 | ----------------------- | ------------------------------------------------------------------------------------------------ |
-| `quorum scan <target>`  | Roda o pool de scanners, correlaciona por consenso e emite o relatório (foco deste documento).   |
-| `quorum list-scanners`  | Lista os adapters registrados e os tipos de alvo que cada um suporta (`image`/`repo`/`k8s`).      |
+| `quorum scan <target>`  | Runs the scanner pool, correlates by consensus and emits the report (the focus of this document). |
+| `quorum list-scanners`  | Lists the registered adapters and the target types each one supports (`image`/`repo`/`k8s`).      |
+| `quorum advise-index`   | Embeds the OWASP RAG corpus to enable semantic retrieval, preserving the digest pin (Phase 2 of the advisory layer — opt-in, off by default). |
 
-`list-scanners` imprime em `stdout` uma linha por adapter (`%-12s %v`), útil
-para descobrir quais dos **12 scanners** estão disponíveis antes de restringir
-o pool com `--scanners`.
+`list-scanners` prints one line per adapter to `stdout` (`%-12s %v`), useful
+for discovering which of the **12 scanners** are available before narrowing
+the pool with `--scanners`.
 
 ---
 
-## 2. Anatomia da experiência de terminal
+## 2. Anatomy of the terminal experience
 
-A UX de terminal do Quorum tem três canais bem separados, o que é deliberado
-para permitir _piping_ do relatório sem poluí-lo com logs:
+Quorum's terminal UX has three well-separated channels, which is deliberate
+to allow _piping_ the report without polluting it with logs:
 
 ```mermaid
 flowchart LR
     subgraph CLI["quorum scan <target>"]
-        A["Progresso / diagnóstico<br/>texto [quorum] … ou JSON (--log-format)"] --> E2["stderr"]
-        B["Tabela de summary<br/>── quorum summary ── (sempre texto)"] --> E2
-        C["Relatório SARIF/JSON/XML"] --> O1["stdout (ou --output arquivo)"]
+        A["Progress / diagnostics<br/>[quorum] … text or JSON (--log-format)"] --> E2["stderr"]
+        B["Summary table<br/>── quorum summary ── (always text)"] --> E2
+        C["SARIF/JSON/XML report"] --> O1["stdout (or --output file)"]
         D["Exit code 0 / 1 / 2"] --> X["$?"]
     end
-    E2 --> H["Humano / logs do runner"]
-    O1 --> P["Pipe / upload (ex: SARIF → Code Scanning)"]
-    X --> G["Gate do pipeline"]
+    E2 --> H["Human / runner logs"]
+    O1 --> P["Pipe / upload (e.g. SARIF → Code Scanning)"]
+    X --> G["Pipeline gate"]
 ```
 
-| Canal         | Conteúdo                                                  | Quando aparece                                         | Controlado por                        |
+| Channel       | Content                                                  | When it appears                                       | Controlled by                         |
 | ------------- | -------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------- |
-| `stdout`      | Relatório (SARIF/JSON/XML)                               | Sempre que `--output`/`-o` **não** é dado             | `--format`, `--output`                |
-| `stderr`      | Logs de progresso (`[quorum] …` ou JSON) + tabela de _summary_ | Durante o scan e ao final                       | `--quiet`/`-q`, `--log-format`        |
-| _exit code_   | `0` ok, `1` gate disparou, `2` erro de uso/runtime       | Ao encerrar                                           | `--fail-on`                           |
+| `stdout`      | Report (SARIF/JSON/XML)                                  | Whenever `--output`/`-o` is **not** given             | `--format`, `--output`                |
+| `stderr`      | Progress logs (`[quorum] …` or JSON) + _summary_ table   | During the scan and at the end                        | `--quiet`/`-q`, `--log-format`        |
+| _exit code_   | `0` ok, `1` gate fired, `2` usage/runtime error          | On exit                                               | `--fail-on`                           |
 
-> **Garantia de separação.** Como o relatório vai para `stdout` e todo o ruído
-> (logs de progresso **e** tabela de _summary_) vai para `stderr`,
-> `quorum scan img -f json > report.json` produz um JSON limpo mesmo sem
-> `--quiet`. O canal de relatório nunca é contaminado — nem pelos logs em texto,
-> nem pelos logs em JSON de `--log-format json` (que também vão para `stderr`).
+> **Separation guarantee.** Because the report goes to `stdout` and all the
+> noise (progress logs **and** the _summary_ table) goes to `stderr`,
+> `quorum scan img -f json > report.json` produces clean JSON even without
+> `--quiet`. The report channel is never contaminated — neither by the text
+> logs, nor by the JSON logs of `--log-format json` (which also go to `stderr`).
+> This also holds under `--advice`: advisory progress and any AI attachments are
+> emitted through the same channels, and without `--advice` the output is
+> byte-identical.
 
 ---
 
-## 3. Logs de progresso (`stderr`)
+## 3. Progress logs (`stderr`)
 
-Os logs de progresso são emitidos pela closure `logf` em
-[`runScan`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go). Desde a v0.7.4 ela tem **dois modos de
-renderização**, escolhidos por `--log-format` (default `text`), e continua
-sendo um no-op sob `--quiet`:
+Progress logs are emitted by the `logf` closure in
+[`runScan`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go). Since v0.7.4 it has **two rendering
+modes**, chosen by `--log-format` (default `text`), and it remains a no-op
+under `--quiet`:
 
 ```go
 logf := func(format string, args ...any) {
@@ -110,74 +114,77 @@ logf := func(format string, args ...any) {
 }
 ```
 
-Essa mesma `logf` é injetada no orquestrador via `orchestrator.Options.Logf`,
-de modo que o pipeline inteiro fala pelo mesmo canal, com o mesmo prefixo (em
-`text`) ou no mesmo envelope (em `json`).
+This same `logf` is injected into the orchestrator via
+`orchestrator.Options.Logf`, so the whole pipeline speaks through the same
+channel, with the same prefix (in `text`) or the same envelope (in `json`).
 
-### 3.1 Formato de log (`--log-format text|json`)
+### 3.1 Log format (`--log-format text|json`)
 
-`--log-format` é validado logo no início de `runScan` — um valor fora de
-`{text, json}` é fatal (`invalid --log-format "x" (want text|json)`, exit 2).
+`--log-format` is validated right at the start of `runScan` — a value outside
+`{text, json}` is fatal (`invalid --log-format "x" (want text|json)`, exit 2).
 
-| Modo             | Aparência de cada linha em `stderr`                                             | Uso típico                                                        |
+| Mode             | Look of each line on `stderr`                                                   | Typical use                                                      |
 | ---------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
-| `text` (default) | `[quorum] target=… type=image crosswalk=… offline=false`                       | Humano no terminal / leitura direta do log do runner             |
-| `json`           | `{"ts":"2026-07-04T12:00:00Z","level":"info","msg":"target=… type=image …"}`   | Ingestão em coletores de log (Loki, ELK, CloudWatch, Datadog)    |
+| `text` (default) | `[quorum] target=… type=image crosswalk=… offline=false`                       | Human at the terminal / direct reading of the runner log         |
+| `json`           | `{"ts":"2026-07-04T12:00:00Z","level":"info","msg":"target=… type=image …"}`   | Ingestion into log collectors (Loki, ELK, CloudWatch, Datadog)   |
 
-Envelope JSON (uma linha por evento, _newline-delimited_ / JSONL):
+JSON envelope (one line per event, _newline-delimited_ / JSONL):
 
-| Campo   | Tipo   | Conteúdo                                                             |
+| Field   | Type   | Content                                                             |
 | ------- | ------ | ------------------------------------------------------------------- |
-| `ts`    | string | Timestamp UTC em RFC 3339 (`time.Now().UTC()`)                       |
-| `level` | string | Sempre `"info"` (progresso não usa níveis distintos — ver nota)     |
-| `msg`   | string | A mesma mensagem do modo `text`, **sem** o prefixo `[quorum] `       |
+| `ts`    | string | UTC timestamp in RFC 3339 (`time.Now().UTC()`)                      |
+| `level` | string | Always `"info"` (progress does not use distinct levels — see note)  |
+| `msg`   | string | The same message as `text` mode, **without** the `[quorum] ` prefix |
 
-> **Escopo do `--log-format`.** Ele afeta **apenas** os eventos de progresso da
-> closure `logf`. Ele **não** altera: (a) a tabela de _summary_ (`printSummary`
-> sempre imprime texto legível — ver [§4](#4-tabela-de-summary)); (b) o relatório
-> em `stdout` (governado por `--format`); nem (c) a linha de erro fatal de
-> `main()` (`quorum: <err>`). Para uma saída 100% estruturada de máquina, combine
-> `--log-format json` com `--quiet`? **Não** — `--quiet` desliga os logs por
-> completo; escolha um ou outro conforme a necessidade (logs estruturados **ou**
-> silêncio total).
+> **Scope of `--log-format`.** It affects **only** the progress events of the
+> `logf` closure. It does **not** change: (a) the _summary_ table (`printSummary`
+> always prints readable text — see [§4](#4-summary-table)); (b) the report on
+> `stdout` (governed by `--format`); nor (c) the fatal-error line from `main()`
+> (`quorum: <err>`). For a 100% machine-structured output, combine
+> `--log-format json` with `--quiet`? **No** — `--quiet` turns logs off
+> entirely; pick one or the other as needed (structured logs **or** total
+> silence).
 
-> **`level` é sempre `info`.** No código atual todos os eventos de progresso —
-> inclusive `warning: unknown scanner …`, `skip …` e `gate: …` — são emitidos
-> pela mesma `logf` e serializados com `"level":"info"`. A severidade semântica
-> do evento vive no texto de `msg`, não no campo `level`. Consumidores que
-> queiram filtrar por gravidade devem casar no conteúdo de `msg`.
+> **`level` is always `info`.** In the current code all progress events —
+> including `warning: unknown scanner …`, `skip …` and `gate: …` — are emitted
+> by the same `logf` and serialized with `"level":"info"`. The event's semantic
+> severity lives in the `msg` text, not in the `level` field. Consumers that
+> want to filter by severity should match on the `msg` content.
 
-### 3.2 Catálogo de mensagens de progresso
+### 3.2 Progress message catalog
 
-O texto de `msg` é idêntico nos dois formatos; muda apenas o envelope.
+The `msg` text is identical in both formats; only the envelope changes.
 
-| Origem                  | Mensagem (formato)                                                                  | Significado                                                          |
+| Source                  | Message (format)                                                                  | Meaning                                                             |
 | ----------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `runScan` (preâmbulo)   | `target=… type=… crosswalk=N rules (dir) offline=bool`                              | Resumo da configuração resolvida antes do fan-out                   |
-| `orchestrator.Run`      | `warning: unknown scanner "x" ignored (known: …)`                                  | Nome passado em `--scanners` não corresponde a adapter registrado   |
-| `runOne` (skip)         | `skip <name>: does not support target <type>`                                       | Adapter não suporta o tipo de alvo → status `skipped`               |
-| `runOne` (probe lento)  | `skip <name>: version probe timed out after 60s (slow start / low memory?)`         | _Probe_ de versão excedeu `ProbeTime` → status `unavailable`        |
-| `runOne` (OOM)          | `skip <name>: version probe killed (likely OOM — increase container memory)`        | `signal: killed` no _probe_ → provável OOM → status `unavailable`   |
-| `runOne` (ausente)      | `skip <name>: not installed/available`                                              | Binário não instalado/encontrado → status `unavailable`            |
-| `runOne` (execução)     | `run  <name> (<ver>) ...`                                                           | Scanner iniciou                                                     |
-| `runOne` (sucesso)      | `done <name>: N findings in <dur>`                                                  | Scanner terminou com N achados brutos → status `ran`                |
-| `runOne` (falha)        | `fail <name>: <err>`                                                                | Scanner falhou (status `error`) ou estourou timeout (`timeout`)    |
-| `runScan` (filtro)      | `filtered: N suppressed by baseline (M entries), K below min-severity <sev>`        | Pós-processamento por `.quorumignore` / `--min-severity`           |
-| `runScan` (métricas)    | `metrics written to <path>`                                                          | `--metrics` gravou o arquivo Prometheus textfile (ver [§6.1](#61-telemetria-opcional---metrics)) |
-| `runScan` (gate)        | `gate: found <sev> finding >= --fail-on <thr> → exit 1`                             | Gating disparou; processo sairá com código 1                       |
+| `runScan` (preamble)    | `target=… type=… crosswalk=N rules (dir) offline=bool`                             | Summary of the resolved configuration before the fan-out            |
+| `orchestrator.Run`      | `warning: unknown scanner "x" ignored (known: …)`                                 | Name passed in `--scanners` does not match a registered adapter     |
+| `runOne` (skip)         | `skip <name>: does not support target <type>`                                     | Adapter does not support the target type → status `skipped`         |
+| `runOne` (slow probe)   | `skip <name>: version probe timed out after 60s (slow start / low memory?)`       | Version _probe_ exceeded `ProbeTime` → status `unavailable`         |
+| `runOne` (OOM)          | `skip <name>: version probe killed (likely OOM — increase container memory)`      | `signal: killed` on the _probe_ → likely OOM → status `unavailable` |
+| `runOne` (missing)      | `skip <name>: not installed/available`                                            | Binary not installed/found → status `unavailable`                   |
+| `runOne` (execution)    | `run  <name> (<ver>) ...`                                                          | Scanner started                                                     |
+| `runOne` (success)      | `done <name>: N findings in <dur>`                                                | Scanner finished with N raw findings → status `ran`                 |
+| `runOne` (failure)      | `fail <name>: <err>`                                                              | Scanner failed (status `error`) or timed out (`timeout`)            |
+| `runScan` (filter)      | `filtered: N suppressed by baseline (M entries), K below min-severity <sev>`      | Post-processing by `.quorumignore` / `--min-severity`               |
+| `runScan` (advice/enrich) | `advice: knowledge=N entries (dir) → K findings enriched`                        | Only under `--advice`: deterministic remediation templates attached (see [§4.2](#42-the-advisory-layer---advice)) |
+| `runScan` (advice/RAG)  | `advice(rag): corpus=N chunks (dir, mode) → K findings gained OWASP references`    | Only under `--advice`: OWASP references retrieved from the pinned corpus |
+| `runScan` (advice/AI)   | `advice(ai): provider=local\|REMOTE model=… endpoint=… …`                          | Only under `--advice` with `--advice-provider=local\|remote`: opt-in LLM recommendation |
+| `runScan` (metrics)     | `metrics written to <path>`                                                        | `--metrics` wrote the Prometheus textfile (see [§6.1](#61-optional-telemetry---metrics)) |
+| `runScan` (gate)        | `gate: found <sev> finding >= --fail-on <thr> → exit 1`                            | Gating fired; process will exit with code 1                         |
 
-> **Supressões sempre logam.** Quando o baseline ou o `--min-severity`
-> descartam achados, o número é registrado em `stderr`. Isso atende ao
-> princípio de transparência: nada é silenciosamente removido do relatório.
+> **Suppressions always log.** When the baseline or `--min-severity` discard
+> findings, the number is recorded on `stderr`. This honors the transparency
+> principle: nothing is silently removed from the report.
 
-### 3.3 Sequência típica (sucesso, sem `--quiet`)
+### 3.3 Typical sequence (success, without `--quiet`)
 
 ```mermaid
 sequenceDiagram
-    participant U as Usuário/CI
+    participant U as User/CI
     participant Q as quorum scan
     participant O as orchestrator
-    participant S as scanners (paralelos)
+    participant S as scanners (parallel)
     U->>Q: quorum scan img:tag --fail-on high
     Q-->>U: [quorum] target=… type=image crosswalk=… offline=false
     Q->>O: Run(target, Options{Logf})
@@ -192,19 +199,19 @@ sequenceDiagram
     Q-->>U: exit 0 | 1 | 2
 ```
 
-> Com `--log-format json`, cada linha `[quorum] …` acima vira, em vez disso, um
-> objeto JSON `{"ts":…,"level":"info","msg":"…"}` na mesma ordem e no mesmo
-> canal (`stderr`).
+> With `--log-format json`, each `[quorum] …` line above becomes, instead, a
+> JSON object `{"ts":…,"level":"info","msg":"…"}` in the same order and on the
+> same channel (`stderr`).
 
 ---
 
-## 4. Tabela de _summary_
+## 4. _Summary_ table
 
-Ao final de cada scan, [`printSummary`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) escreve em
-`stderr` um bloco legível para humanos. Ele é **suprimido por `--quiet`**
-(retorna imediatamente quando `quiet == true`) e é **sempre texto**, independente
-de `--log-format` (o `--log-format json` não estrutura o _summary_). Layout real
-produzido pelo código, com o pool completo de 12 scanners:
+At the end of each scan, [`printSummary`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) writes a
+human-readable block to `stderr`. It is **suppressed by `--quiet`**
+(returns immediately when `quiet == true`) and is **always text**, regardless
+of `--log-format` (`--log-format json` does not structure the _summary_).
+Actual layout produced by the code, with the full pool of 12 scanners:
 
 ```text
 ── quorum summary ───────────────────────────
@@ -227,44 +234,70 @@ produzido pelo código, com o pool completo de 12 scanners:
   note: 0 findings is not proof of safety — see scanner statuses above.
 ```
 
-### 4.1 Estrutura
+### 4.1 Structure
 
-| Bloco                  | Conteúdo                                                                                  | Fonte de dados                          |
-| ---------------------- | --------------------------------------------------------------------------------------- | --------------------------------------- |
-| Linha por scanner      | `name`, `status`, contagem de _findings brutos_, e (se houver) erro truncado em 60 chars | `res.Runs` (`[]ScannerRun`)             |
-| Erro inline            | `(…)` com `truncate(err, 60)` quando `ScannerRun.Error != ""`                            | `ScannerRun.Error`                      |
-| Total pós-consenso     | `N findings after consensus  (M multi-detected)`                                          | `len(res.Merged)` + `DetectionCount>1`  |
-| Distribuição           | `CRIT … HIGH … MED … LOW … INFO …`                                                       | contagem por `m.Severity`               |
-| Tempo                  | `elapsed <dur>` arredondado a milissegundos                                              | `res.Duration`                          |
-| Nota de cautela        | `note: 0 findings is not proof of safety …`                                              | literal (DESIGN §14)                    |
+| Block                  | Content                                                                                   | Data source                             |
+| ---------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------- |
+| Per-scanner line       | `name`, `status`, count of _raw findings_, and (if any) error truncated to 60 chars      | `res.Runs` (`[]ScannerRun`)             |
+| Inline error           | `(…)` with `truncate(err, 60)` when `ScannerRun.Error != ""`                              | `ScannerRun.Error`                      |
+| Post-consensus total   | `N findings after consensus  (M multi-detected)`                                          | `len(res.Merged)` + `DetectionCount>1`  |
+| Distribution           | `CRIT … HIGH … MED … LOW … INFO …`                                                        | count per `m.Severity`                  |
+| Time                   | `elapsed <dur>` rounded to milliseconds                                                   | `res.Duration`                          |
+| Caution note           | `note: 0 findings is not proof of safety …`                                               | literal (DESIGN §14)                    |
 
-> **`findings brutos` vs `após consenso`.** A coluna por scanner mostra o número
-> de achados que aquele scanner emitiu **antes** de correlação. A linha de total
-> mostra os achados **após** o merge de consenso. Por isso a soma das colunas é
-> normalmente maior que o total — é esperado e desejável (vários scanners
-> detectando o mesmo CVE ou o mesmo controle IaC colapsam em um achado com
-> `DetectionCount > 1`). Com 12 scanners e crosswalk ativo (SCA **e**
-> MISCONFIG/K8S_POSTURE), o consenso multi-scanner é a regra, não a exceção.
+> **`raw findings` vs `after consensus`.** The per-scanner column shows the
+> number of findings that scanner emitted **before** correlation. The total line
+> shows the findings **after** the consensus merge. That is why the sum of the
+> columns is normally larger than the total — this is expected and desirable
+> (several scanners detecting the same CVE or the same IaC control collapse into
+> one finding with `DetectionCount > 1`). With 12 scanners and the crosswalk
+> active (SCA **and** MISCONFIG/K8S_POSTURE), multi-scanner consensus is the
+> rule, not the exception.
+
+### 4.2 The advisory layer (`--advice`)
+
+Since v0.8.3, `--advice` (opt-in, **off by default**) attaches an advisory
+layer to the report. It is **presentation-only**: it never touches
+`correlationKey`, `fingerprint`, `confidence`, aggregated severity, or the
+`--fail-on` gate. Without `--advice`, the output is **byte-identical** to
+earlier versions, so the terminal UX described above is unchanged for the
+default path. When enabled, the only terminal-visible effect is the extra
+`advice*` progress lines on `stderr` (see [§3.2](#32-progress-message-catalog))
+and advisory fields carried inside the report artifact.
+
+| Phase / flag                          | What it adds (advisory only)                                                                                     | Model / egress                                     |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Phase 0 — `--advice`                  | Curated remediation templates + OWASP references, matched by `canonicalControl`/`ruleId`/`category`/`type`.     | Deterministic, no model.                           |
+| Phase 2 — `--advice`                  | Retrieval from a versioned, digest-pinned OWASP corpus; semantic when embedded via `quorum advise-index`.       | Deterministic; lexical by default.                 |
+| Phase 1 — `--advice-provider=local`   | On-host OpenAI-compatible LLM recommendation; `--fix=suggest` proposes a verify-the-fix patch (never auto-applied). | Local endpoint (e.g. Ollama); nothing leaves host. |
+| Phase 3 — `--advice-provider=remote`  | External API recommendation. Sends only the normalized finding, never source; refuses `--fix`.                  | Egress: needs `--advice-allow-egress` + `QUORUM_ADVICE_API_KEY`; blocked by `--offline`. |
+
+> **Honest framing.** The deterministic core has **no AI**. The AI parts
+> (Phases 1 and 3) are strictly opt-in and off by default; if the model is
+> unreachable the report ships without AI advice and the scan **never** fails.
+> Every AI attachment is labeled **"AI-generated, advisory only"**. See
+> [13-ia.md](13-ia.md) and [21-proposta-ia.md](21-proposta-ia.md) for the full
+> design.
 
 ---
 
-## 5. Estados de scanner (status)
+## 5. Scanner states (status)
 
-Cada scanner termina em exatamente um de cinco estados, definidos em
+Each scanner ends in exactly one of five states, defined in
 [`orchestrator.ScannerRun.Status`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go).
-Eles são a peça central da transparência da UX — "0 vulns" nunca pode parecer
-"o scan não rodou" (DESIGN §14).
+They are the centerpiece of the UX's transparency — "0 vulns" must never look
+like "the scan did not run" (DESIGN §14).
 
 ```mermaid
 stateDiagram-v2
     [*] --> Supports?
-    Supports? --> skipped: não suporta o alvo
+    Supports? --> skipped: does not support the target
     Supports? --> Probe
-    Probe --> unavailable: probe falhou\n(timeout 60s / OOM / não instalado)
+    Probe --> unavailable: probe failed\n(timeout 60s / OOM / not installed)
     Probe --> Run
-    Run --> ran: terminou OK
-    Run --> timeout: estourou --timeout
-    Run --> error: falha de execução
+    Run --> ran: finished OK
+    Run --> timeout: exceeded --timeout
+    Run --> error: execution failure
     ran --> [*]
     skipped --> [*]
     unavailable --> [*]
@@ -272,294 +305,323 @@ stateDiagram-v2
     error --> [*]
 ```
 
-| Status        | Quando ocorre                                                              | Diagnóstico ao usuário                                                                 |
+| Status        | When it occurs                                                             | Diagnostic to the user                                                                 |
 | ------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `ran`         | `Supports==true`, _probe_ OK, `Run` retornou sem erro                     | Contagem de _findings_ na tabela                                                       |
-| `skipped`     | `Supports(target)==false`                                                  | "does not support target …" — não é falha, só não se aplica                           |
-| `unavailable` | `Version()` (probe) falhou: timeout (60s), `signal: killed` (OOM), ausente | Mensagem distingue _slow start_, OOM e binário ausente, com sugestão de correção      |
-| `timeout`     | `Run` excedeu `--timeout` (default 5m) → `context.DeadlineExceeded`        | status `timeout` + erro inline                                                         |
-| `error`       | `Run` retornou erro que não é deadline                                     | status `error` + erro inline (truncado a 60 chars no summary)                         |
+| `ran`         | `Supports==true`, _probe_ OK, `Run` returned without error               | Findings count in the table                                                            |
+| `skipped`     | `Supports(target)==false`                                                  | "does not support target …" — not a failure, it just does not apply                   |
+| `unavailable` | `Version()` (probe) failed: timeout (60s), `signal: killed` (OOM), missing | Message distinguishes _slow start_, OOM and missing binary, with a fix suggestion     |
+| `timeout`     | `Run` exceeded `--timeout` (default 5m) → `context.DeadlineExceeded`       | status `timeout` + inline error                                                        |
+| `error`       | `Run` returned an error that is not a deadline                            | status `error` + inline error (truncated to 60 chars in the summary)                  |
 
-> **_Probe_ de versão de 60s.** O orquestrador roda um _probe_ de versão antes
-> de cada scanner com `ProbeTime = 60s` (`defaultProbeTime`, generoso de
-> propósito, porque tools Python como o `checkov` têm _cold start_ lento e podem
-> ser SIGKILLed em _runners_ com pouca memória). É esse _probe_ que distingue
-> `unavailable`/timeout/OOM de uma execução real. Com 12 scanners no pool, esse
-> _probe_ também evita que um único binário ausente derrube o scan inteiro — o
-> adapter faltante vira `unavailable` e o resto continua.
+> **60s version _probe_.** The orchestrator runs a version _probe_ before each
+> scanner with `ProbeTime = 60s` (`defaultProbeTime`, generous on purpose,
+> because Python tools like `checkov` have slow _cold start_ and may be
+> SIGKILLed on low-memory _runners_). It is this _probe_ that distinguishes
+> `unavailable`/timeout/OOM from a real run. With 12 scanners in the pool, this
+> _probe_ also prevents a single missing binary from bringing down the whole
+> scan — the missing adapter becomes `unavailable` and the rest continues.
 
 ---
 
-## 6. _Exit codes_ e gating
+## 6. _Exit codes_ and gating
 
-Os _exit codes_ são a API de máquina da UX — é como o pipeline lê o resultado.
+_Exit codes_ are the machine API of the UX — it is how the pipeline reads the result.
 
-| Código | Significado                                                | Origem no código                                                  |
+| Code   | Meaning                                                    | Origin in the code                                                |
 | :----: | --------------------------------------------------------- | ----------------------------------------------------------------- |
-|  `0`   | OK — nenhum achado atingiu `--fail-on` (ou sem `--fail-on`) | `runScan` retorna `nil`                                            |
-|  `1`   | Gate disparou — algum achado ≥ `--fail-on`                | `os.Exit(1)` em `runScan` após `severity.AtLeast(worst, thr)`     |
-|  `2`   | Erro de uso ou runtime (flag inválida, alvo ruim, etc.)   | `main()`: `fmt.Fprintln(os.Stderr, "quorum:", err); os.Exit(2)`   |
+|  `0`   | OK — no finding reached `--fail-on` (or no `--fail-on`)    | `runScan` returns `nil`                                            |
+|  `1`   | Gate fired — some finding ≥ `--fail-on`                   | `os.Exit(1)` in `runScan` after `severity.AtLeast(worst, thr)`    |
+|  `2`   | Usage or runtime error (invalid flag, bad target, etc.)   | `main()`: `fmt.Fprintln(os.Stderr, "quorum:", err); os.Exit(2)`   |
 
-Fluxo de decisão do gate:
+Gate decision flow:
 
 ```mermaid
 flowchart TD
-    A[scan concluído] --> B{--fail-on definido?}
-    B -- não --> Z[exit 0]
-    B -- sim --> C[worst = maior severidade entre Merged]
+    A[scan finished] --> B{--fail-on set?}
+    B -- no --> Z[exit 0]
+    B -- yes --> C[worst = highest severity among Merged]
     C --> D{worst >= threshold?}
-    D -- não --> Z
-    D -- sim --> E["[quorum] gate: … → exit 1"]
+    D -- no --> Z
+    D -- yes --> E["[quorum] gate: … → exit 1"]
     E --> F[exit 1]
 ```
 
-Checklist para usar gating em CI:
+Checklist for using gating in CI:
 
-- [ ] Defina `--fail-on` com a severidade-limite (`critical|high|medium|low`).
-- [ ] Considere `--min-severity` para **remover** ruído abaixo de um piso (afeta relatório **e** gating).
-- [ ] Trate `exit 2` como erro de configuração/infra (não como "achados encontrados").
-- [ ] Não confunda `exit 0` com "seguro" — confira os _status_ de scanner (`unavailable`/`timeout` mascaram cobertura).
-- [ ] Em runners com pouca RAM, se vir `unavailable (OOM)`, aumente a memória do container ou restrinja `--scanners`.
+- [ ] Set `--fail-on` with the severity threshold (`critical|high|medium|low`).
+- [ ] Consider `--min-severity` to **remove** noise below a floor (affects report **and** gating).
+- [ ] Treat `exit 2` as a configuration/infra error (not as "findings were found").
+- [ ] Do not confuse `exit 0` with "safe" — check the scanner _statuses_ (`unavailable`/`timeout` mask coverage).
+- [ ] On low-RAM runners, if you see `unavailable (OOM)`, increase the container memory or narrow `--scanners`.
 
-> **Cuidado com `exit 0`.** Um `exit 0` só garante que nenhum achado atingiu o
-> limiar; **não** garante que todos os scanners rodaram. Um scanner
-> `unavailable`/`timeout` pode ter deixado uma classe inteira de achados de
-> fora. A nota `0 findings is not proof of safety` existe exatamente por isso.
+> **Careful with `exit 0`.** An `exit 0` only guarantees that no finding reached
+> the threshold; it does **not** guarantee that all scanners ran. An
+> `unavailable`/`timeout` scanner may have left an entire class of findings out.
+> The `0 findings is not proof of safety` note exists precisely for that.
 
-### 6.1 Telemetria opcional (`--metrics`)
+### 6.1 Optional telemetry (`--metrics`)
 
-Ortogonal aos _exit codes_, a flag `--metrics <arquivo>` grava métricas no
-formato texto do Prometheus (via `writeMetricsFile` → `report.WriteMetrics`),
-com permissão `0644` (contagens não-sensíveis, feitas para _scraping_ por um
-_node exporter textfile collector_). O gate e o relatório não dependem dela; ao
-gravar, o Quorum loga `metrics written to <path>`. Se a gravação falhar, o erro
-é fatal (`writing metrics: …`, exit 2).
+Orthogonal to the _exit codes_, the `--metrics <file>` flag writes metrics in
+the Prometheus text format (via `writeMetricsFile` → `report.WriteMetrics`),
+with permission `0644` (non-sensitive counts, meant for _scraping_ by a
+_node exporter textfile collector_). The gate and the report do not depend on
+it; when writing, Quorum logs `metrics written to <path>`. If the write fails,
+the error is fatal (`writing metrics: …`, exit 2).
+
+> **Advisory metrics.** Under `--advice`, Quorum additionally exports
+> `quorum_advice_enriched{kind=remediation|references|recommendation}`,
+> `quorum_advice_provider{provider}` and
+> `quorum_advice_fix{stage=proposed|verified}` (the verified/proposed ratio is
+> the verify-the-fix rate). These appear only when the advisory layer is
+> enabled and never influence gating. See [14-observabilidade.md](14-observabilidade.md).
 
 ---
 
-## 7. Modo silencioso (`--quiet` / `-q`)
+## 7. Quiet mode (`--quiet` / `-q`)
 
-`--quiet` desliga **tudo** que vai para `stderr`, nos dois formatos de log:
+`--quiet` turns off **everything** that goes to `stderr`, in both log formats:
 
-1. Os logs de progresso (a closure `logf` retorna no início, seja em `text` ou `json`).
-2. A tabela de _summary_ (`printSummary` retorna no início se `quiet`).
+1. The progress logs (the `logf` closure returns at the start, be it `text` or `json`).
+2. The _summary_ table (`printSummary` returns at the start if `quiet`).
 
-O que **não** é afetado por `--quiet`:
+What is **not** affected by `--quiet`:
 
-- O relatório em `stdout`/`--output` (continua sendo emitido normalmente).
-- O _exit code_ (gating continua funcionando).
-- O arquivo de `--metrics` (continua sendo gravado, se pedido).
-- A linha de erro fatal em `main()` (`quorum: <err>` com `exit 2`).
+- The report on `stdout`/`--output` (still emitted normally).
+- The _exit code_ (gating keeps working).
+- The `--metrics` file (still written, if requested).
+- The fatal-error line in `main()` (`quorum: <err>` with `exit 2`).
 
-| Cenário                                  | Sem `--quiet`                       | Com `--quiet`                       |
+| Scenario                                 | Without `--quiet`                   | With `--quiet`                      |
 | ---------------------------------------- | ----------------------------------- | ----------------------------------- |
-| Progresso (texto ou JSON)                | sim (`stderr`)                      | não                                 |
-| Tabela de _summary_                      | sim (`stderr`)                      | não                                 |
-| Relatório (`stdout`/`-o`)                | sim                                 | sim                                 |
-| Arquivo de `--metrics`                   | sim (se pedido)                     | sim (se pedido)                     |
-| _Exit code_ / gate                       | sim                                 | sim                                 |
-| Erro fatal de uso/runtime               | sim (`exit 2`)                      | sim (`exit 2`)                      |
+| Progress (text or JSON)                  | yes (`stderr`)                      | no                                  |
+| _Summary_ table                          | yes (`stderr`)                      | no                                  |
+| Report (`stdout`/`-o`)                   | yes                                 | yes                                 |
+| `--metrics` file                         | yes (if requested)                  | yes (if requested)                  |
+| _Exit code_ / gate                       | yes                                 | yes                                 |
+| Fatal usage/runtime error                | yes (`exit 2`)                      | yes (`exit 2`)                      |
 
-> **Recomendação CI.** Use `--quiet -o report.sarif --fail-on high`. Você ainda
-> recebe o gate e o arquivo SARIF para upload, sem poluir o log do _runner_. Se,
-> em vez de silêncio, você quiser **logs ingeríveis** por um coletor,
-> troque `--quiet` por `--log-format json` (mutuamente exclusivos na prática:
-> um cala, o outro estrutura).
-
----
-
-## 8. Responsividade — N/A
-
-| Conceito        | Status | Justificativa                                                                                                       |
-| --------------- | :----: | ------------------------------------------------------------------------------------------------------------------ |
-| Breakpoints     |  N/A   | Não há layout web; nada se reflui por largura de viewport.                                                          |
-| Layout fluido   |  N/A   | A tabela de _summary_ usa colunas de largura fixa (`%-10s %-12s %3d`), pensadas para ≥ ~50 colunas de terminal.    |
-| Mobile/tablet   |  N/A   | O alvo é terminal de CI/desenvolvedor; não há cliente móvel.                                                        |
-
-A única consideração de "largura" é o _summary_: erros são truncados a 60
-caracteres (`truncate(r.Error, 60)`) para não estourar o terminal. Não há
-detecção de largura de terminal (`COLUMNS`) no código. Nomes de scanner cabem na
-coluna de 10 caracteres — inclusive o mais longo, `kube-score` (10 chars).
+> **CI recommendation.** Use `--quiet -o report.sarif --fail-on high`. You still
+> get the gate and the SARIF file to upload, without polluting the _runner_ log.
+> If, instead of silence, you want **ingestible logs** by a collector, swap
+> `--quiet` for `--log-format json` (mutually exclusive in practice: one
+> silences, the other structures).
 
 ---
 
-## 9. Acessibilidade
+## 8. Responsiveness — N/A
 
-A UX é texto puro, o que já elimina muitas barreiras (compatível com leitores
-de tela e _braille displays_ via terminal). Estado atual (as-is):
+| Concept         | Status | Justification                                                                                                      |
+| --------------- | :----: | ----------------------------------------------------------------------------------------------------------------- |
+| Breakpoints     |  N/A   | There is no web layout; nothing reflows by viewport width.                                                         |
+| Fluid layout    |  N/A   | The _summary_ table uses fixed-width columns (`%-10s %-12s %3d`), designed for ≥ ~50 terminal columns.             |
+| Mobile/tablet   |  N/A   | The target is the CI/developer terminal; there is no mobile client.                                               |
 
-| Aspecto              | Estado (as-is)                                                                                                  |
+The only "width" consideration is the _summary_: errors are truncated to 60
+characters (`truncate(r.Error, 60)`) so they do not overflow the terminal.
+There is no terminal-width detection (`COLUMNS`) in the code. Scanner names fit
+in the 10-character column — including the longest, `kube-score` (10 chars).
+
+---
+
+## 9. Accessibility
+
+The UX is plain text, which already removes many barriers (compatible with
+screen readers and _braille displays_ via the terminal). Current state (as-is):
+
+| Aspect               | State (as-is)                                                                                                   |
 | -------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Cor / ANSI           | **Não há cor.** Nenhum código de escape ANSI é emitido pelo Go. Logo, não há dependência de cor para entender o output. |
-| `NO_COLOR`           | Não é necessário tratar `NO_COLOR`: como já não há cor, a saída é estável independentemente da variável.        |
-| Texto sem cor        | Status (`ran`/`unavailable`/…) e severidades (`CRIT`/`HIGH`/…) são **rótulos textuais**, nunca apenas cor.     |
-| Modo silencioso      | `--quiet` oferece uma saída mínima/determinística para quem quer apenas o arquivo + exit code.                  |
-| Logs estruturados    | `--log-format json` oferece um fluxo _machine-readable_ (JSONL) em `stderr`, útil para ferramentas assistivas e coletores que preferem dados a texto livre. |
-| Unicode              | O cabeçalho usa box-drawing (`──`) e reticências (`…`). Requer terminal UTF-8; o conteúdo informativo é ASCII. |
-| Idioma das mensagens | As mensagens de runtime são em inglês (no código); esta documentação é pt-BR.                                   |
+| Color / ANSI         | **No color.** No ANSI escape code is emitted by the Go code. So there is no dependence on color to understand the output. |
+| `NO_COLOR`           | There is no need to handle `NO_COLOR`: since there is already no color, the output is stable regardless of the variable. |
+| Text without color   | Status (`ran`/`unavailable`/…) and severities (`CRIT`/`HIGH`/…) are **textual labels**, never color alone.     |
+| Quiet mode           | `--quiet` offers a minimal/deterministic output for those who want only the file + exit code.                  |
+| Structured logs      | `--log-format json` offers a _machine-readable_ stream (JSONL) on `stderr`, useful for assistive tools and collectors that prefer data over free text. |
+| Unicode              | The header uses box-drawing (`──`) and ellipsis (`…`). Requires a UTF-8 terminal; the informative content is ASCII. |
+| Message language     | Runtime messages are in English (in the code); this documentation is the English default (a Brazilian-Portuguese version exists as `08-frontend.pt.md`). |
 
-Checklist de acessibilidade (validação contínua):
+Accessibility checklist (continuous validation):
 
-- [ ] Garantir que nenhuma informação dependa de cor (já satisfeito: sem ANSI).
-- [ ] Manter rótulos textuais para severidade e status (não substituir por ícones-only).
-- [ ] Manter o conteúdo de severidade/contagens em ASCII para terminais sem UTF-8.
-- [ ] Manter `--quiet` como caminho previsível para automação e ferramentas assistivas.
-- [ ] Manter o envelope JSON de `--log-format json` estável (`ts`/`level`/`msg`) para consumidores programáticos.
+- [ ] Ensure no information depends on color (already satisfied: no ANSI).
+- [ ] Keep textual labels for severity and status (do not replace with icons-only).
+- [ ] Keep the severity/counts content in ASCII for terminals without UTF-8.
+- [ ] Keep `--quiet` as a predictable path for automation and assistive tools.
+- [ ] Keep the JSON envelope of `--log-format json` stable (`ts`/`level`/`msg`) for programmatic consumers.
 
-> **Proposta futura (claramente separada — não existe hoje).** Se cores forem
-> adicionadas algum dia, devem (a) respeitar `NO_COLOR` e `--no-color`,
-> (b) só ativar quando `stderr` for um TTY, e (c) nunca codificar significado
-> apenas por cor. Nada disso está implementado atualmente.
+> **Future proposal (clearly separated — does not exist today).** If colors are
+> ever added, they must (a) respect `NO_COLOR` and `--no-color`, (b) activate
+> only when `stderr` is a TTY, and (c) never encode meaning by color alone. None
+> of this is currently implemented.
 
 ---
 
-## 10. Mensagens de erro e validação
+## 10. Error messages and validation
 
-A validação acontece cedo, em [`runScan`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), e erros
-retornam pela cadeia `RunE` → `main()`, que imprime `quorum: <err>` em `stderr`
-e sai com **exit 2**. Como o comando raiz usa `SilenceUsage`/`SilenceErrors`,
-não há _dump_ de help a cada erro — só a mensagem objetiva.
+Validation happens early, in [`runScan`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), and errors
+return through the `RunE` → `main()` chain, which prints `quorum: <err>` on
+`stderr` and exits with **exit 2**. Because the root command uses
+`SilenceUsage`/`SilenceErrors`, there is no help _dump_ on every error — just
+the objective message.
 
-| Validação / erro                                  | Mensagem                                                                         | Exit |
+| Validation / error                                | Message                                                                         | Exit |
 | ------------------------------------------------- | ------------------------------------------------------------------------------- | :--: |
-| `--type` inválido                                 | `invalid --type "x" (want image\|repo\|k8s)`                                     |  2   |
-| `--log-format` inválido                           | `invalid --log-format "x" (want text\|json)`                                     |  2   |
-| `--fail-on` inválido                              | `invalid --fail-on "x" (want critical\|high\|medium\|low)`                       |  2   |
-| `--min-severity` inválido                         | `invalid --min-severity "x" (want critical\|high\|medium\|low)`                  |  2   |
-| `--format` inválido                               | `unknown format "x" (want sarif\|json\|xml)`                                     |  2   |
-| Alvo iniciando com `-`                            | `invalid target "-x": must not start with '-' (use "./-x" for a path)`          |  2   |
-| Alvo (repo/k8s) acima do cap de tamanho           | `target "…" exceeds the N-byte size cap (raise or disable with QUORUM_MAX_TARGET_BYTES)` |  2   |
-| `QUORUM_MAX_TARGET_BYTES` não-numérico            | `invalid QUORUM_MAX_TARGET_BYTES "x"`                                            |  2   |
-| `--baseline` explícito mas inexistente            | `baseline file not found: <path>`                                               |  2   |
-| Falha ao carregar baseline/crosswalk              | `loading baseline: …` / `loading crosswalk: …`                                  |  2   |
-| Falha ao gravar `--metrics`                       | `writing metrics: …`                                                             |  2   |
-| Nº de argumentos errado                           | erro do Cobra (`cobra.ExactArgs(1)`)                                            |  2   |
-| Scanner desconhecido em `--scanners`              | `warning: unknown scanner "x" ignored (known: …)` (**warning, não erro**)       |  —   |
+| Invalid `--type`                                  | `invalid --type "x" (want image\|repo\|k8s)`                                     |  2   |
+| Invalid `--log-format`                            | `invalid --log-format "x" (want text\|json)`                                     |  2   |
+| Invalid `--fail-on`                               | `invalid --fail-on "x" (want critical\|high\|medium\|low)`                       |  2   |
+| Invalid `--min-severity`                          | `invalid --min-severity "x" (want critical\|high\|medium\|low)`                  |  2   |
+| Invalid `--format`                                | `unknown format "x" (want sarif\|json\|xml)`                                     |  2   |
+| Invalid `--advice-provider`                       | `invalid --advice-provider "x" (want none\|local\|remote)`                       |  2   |
+| Invalid `--fix`                                   | `invalid --fix "x" (want off\|suggest)`                                          |  2   |
+| `--advice-provider=remote` under `--offline`      | `--advice-provider=remote is disabled by --offline …; use --advice-provider=local` |  2   |
+| `--advice-provider=remote` without egress consent | `--advice-provider=remote sends your findings … re-run with --advice-allow-egress to consent …` |  2   |
+| `--advice-provider=remote` without API key        | `--advice-provider=remote needs an API key in QUORUM_ADVICE_API_KEY`             |  2   |
+| `--fix=suggest` with `--advice-provider=remote`   | `--fix is not allowed with --advice-provider=remote: it would upload file source …` |  2   |
+| Target starting with `-`                          | `invalid target "-x": must not start with '-' (use "./-x" for a path)`          |  2   |
+| Target (repo/k8s) above the size cap              | `target "…" exceeds the N-byte size cap (raise or disable with QUORUM_MAX_TARGET_BYTES)` |  2   |
+| Non-numeric `QUORUM_MAX_TARGET_BYTES`             | `invalid QUORUM_MAX_TARGET_BYTES "x"`                                            |  2   |
+| Explicit `--baseline` but nonexistent             | `baseline file not found: <path>`                                               |  2   |
+| Failure loading baseline/crosswalk                | `loading baseline: …` / `loading crosswalk: …`                                  |  2   |
+| Failure writing `--metrics`                       | `writing metrics: …`                                                             |  2   |
+| Wrong number of arguments                         | Cobra error (`cobra.ExactArgs(1)`)                                              |  2   |
+| Unknown scanner in `--scanners`                   | `warning: unknown scanner "x" ignored (known: …)` (**warning, not error**)      |  —   |
 
-> **Princípio:** erros de configuração são fatais e explícitos (exit 2);
-> situações degradadas mas recuperáveis (scanner ausente, OSV offline, scanner
-> desconhecido na lista) são **avisos** que não interrompem o scan. Ver
-> degradação graciosa em [09-...](#) quando aplicável.
+> **Principle:** configuration errors are fatal and explicit (exit 2); degraded
+> but recoverable situations (missing scanner, OSV offline, unknown scanner in
+> the list, unreachable advisory model) are **warnings** that do not interrupt
+> the scan. See graceful degradation in [09-backend.md](09-backend.md) where
+> applicable.
 
-> **Nota de segurança (as-is).** Duas validações de entrada da v0.7.4 aparecem
-> na tabela porque são visíveis ao usuário no terminal: a recusa de alvos que
-> começam com `-` (defesa contra _argument injection_ nos scanners downstream) e
-> o _cap_ de tamanho de alvo (`QUORUM_MAX_TARGET_BYTES`, default 20 GiB — guarda
-> anti-DoS contra apontar o Quorum para uma árvore patologicamente grande).
+> **Security note (as-is).** Several input validations appear in the table
+> because they are visible to the user at the terminal: the refusal of targets
+> that start with `-` (defense against _argument injection_ in downstream
+> scanners), the target size _cap_ (`QUORUM_MAX_TARGET_BYTES`, default 20 GiB —
+> an anti-DoS guard against pointing Quorum at a pathologically large tree), and
+> the egress consent gate for `--advice-provider=remote` (data leaves the host
+> only with explicit `--advice-allow-egress`).
 
 ---
 
-## 11. GitHub Code Scanning como superfície visual
+## 11. GitHub Code Scanning as the visual surface
 
-A representação visual mais rica do Quorum **não** é dele — é a **UI de Code
-Scanning do GitHub**, alimentada pelo SARIF que o Quorum emite como formato
-**primário** ([`internal/report/sarif.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/sarif.go)).
+Quorum's richest visual representation is **not** its own — it is **GitHub's
+Code Scanning UI**, fed by the SARIF that Quorum emits as its **primary**
+format ([`internal/report/sarif.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/sarif.go)).
 
 ```mermaid
 flowchart LR
-    Q["quorum scan -f sarif -o results.sarif"] --> A["actions/upload-sarif\n(ou GitHub Action composite do Quorum)"]
+    Q["quorum scan -f sarif -o results.sarif"] --> A["actions/upload-sarif\n(or Quorum's composite GitHub Action)"]
     A --> CS["GitHub Code Scanning"]
-    CS --> UI["Aba Security → Code scanning alerts\n(visual, dedup por fingerprint, anotações inline em PR)"]
+    CS --> UI["Security tab → Code scanning alerts\n(visual, dedup by fingerprint, inline PR annotations)"]
 ```
 
-O que o SARIF do Quorum carrega para essa UI:
+What Quorum's SARIF carries into that UI:
 
-| Campo SARIF                                    | Conteúdo do Quorum                                                                 | Efeito na UI do GitHub                                              |
+| SARIF field                                    | Quorum content                                                                   | Effect in the GitHub UI                                            |
 | --------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `level`                                       | `error` (CRIT/HIGH), `warning` (MED), `note` (resto)                              | Severidade/ícone do alerta                                          |
-| `ruleId`                                       | `VulnID` (CVE), `CanonicalControl`, `RuleID` ou `correlationKey` (fallback)       | Agrupamento por regra                                              |
-| `partialFingerprints["quorum/v1"]`            | `m.Fingerprint` = `sha256(correlationKey)`                                        | **Dedup estável** de alertas entre execuções                       |
-| `locations`                                   | arquivo + região (linhas) por membro com `Location.File`                          | Anotação inline no diff do PR / navegação para o ponto             |
-| `properties.detectedBy` / `detectionCount`    | quais e quantos scanners detectaram                                              | Evidência de consenso (visível ao expandir o alerta)               |
-| `properties.confidence`                       | score de consenso (2 casas)                                                      | Sinal de confiança                                                 |
-| `properties.correlationKey` / `unmapped`      | chave determinística e flag de não-mapeado                                       | Rastreabilidade e triagem                                          |
-| `run.properties.scanners`                     | nome/status/versão de cada scanner                                              | Transparência de cobertura no artefato                             |
+| `level`                                       | `error` (CRIT/HIGH), `warning` (MED), `note` (rest)                              | Alert severity/icon                                                |
+| `ruleId`                                       | `VulnID` (CVE), `CanonicalControl`, `RuleID` or `correlationKey` (fallback)      | Grouping by rule                                                   |
+| `partialFingerprints["quorum/v1"]`            | `m.Fingerprint` = `sha256(correlationKey)`                                        | **Stable dedup** of alerts across runs                             |
+| `locations`                                   | file + region (lines) per member with `Location.File`                            | Inline annotation in the PR diff / navigation to the spot         |
+| `properties.detectedBy` / `detectionCount`    | which and how many scanners detected                                            | Consensus evidence (visible when expanding the alert)             |
+| `properties.confidence`                       | consensus score (2 decimals)                                                    | Confidence signal                                                 |
+| `properties.correlationKey` / `unmapped`      | deterministic key and unmapped flag                                             | Traceability and triage                                           |
+| `run.properties.scanners`                     | name/status/version of each scanner                                            | Coverage transparency in the artifact                             |
 
-> **`partialFingerprints` é o que torna a UI utilizável ao longo do tempo:** o
-> GitHub usa esse fingerprint para reconhecer "o mesmo alerta" entre commits,
-> evitando que cada execução crie alertas duplicados. Como o fingerprint do
-> Quorum é determinístico (`sha256(correlationKey)`), o dedup é estável.
+> **`partialFingerprints` is what makes the UI usable over time:** GitHub uses
+> this fingerprint to recognize "the same alert" across commits, preventing each
+> run from creating duplicate alerts. Since Quorum's fingerprint is
+> deterministic (`sha256(correlationKey)`), the dedup is stable. The advisory
+> layer never touches this fingerprint, so `--advice` does not disturb dedup.
 
-Checklist de integração com Code Scanning:
+Code Scanning integration checklist:
 
-- [ ] Rodar `quorum scan … -f sarif -o results.sarif` (SARIF é o default de `--format`).
-- [ ] Fazer upload via `github/codeql-action/upload-sarif` (ou a Action composite do Quorum, que verifica a imagem com cosign antes e auto-monta `/var/run/docker.sock` em scan de imagem).
-- [ ] Confirmar permissão `security-events: write` no workflow.
-- [ ] Usar `--quiet` (ou `--log-format json`) no passo de scan para manter o log do runner controlado.
-- [ ] Opcional: combinar com `--fail-on` para bloquear o PR via exit code, independentemente da UI.
+- [ ] Run `quorum scan … -f sarif -o results.sarif` (SARIF is the default of `--format`).
+- [ ] Upload via `github/codeql-action/upload-sarif` (or Quorum's composite Action, which verifies the image with cosign first and auto-mounts `/var/run/docker.sock` on an image scan).
+- [ ] Confirm the `security-events: write` permission in the workflow.
+- [ ] Use `--quiet` (or `--log-format json`) in the scan step to keep the runner log under control.
+- [ ] Optional: combine with `--fail-on` to block the PR via exit code, independently of the UI.
 
-JSON e XML existem como formatos alternativos de máquina (ver
-[`json.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/json.go) e `xml.go`), úteis para
-ferramentas próprias — mas nenhum deles é uma "tela".
+JSON and XML exist as alternative machine formats (see
+[`json.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/json.go) and `xml.go`), useful for
+custom tooling — but none of them is a "screen".
 
 ---
 
-## 12. Como testar / verificar a UX
+## 12. How to test / verify the UX
 
 ```bash
-# 1) Summary + progresso completos, relatório SARIF no stdout
+# 1) Full summary + progress, SARIF report on stdout
 quorum scan alpine:3.18 --fail-on high
 
-# 2) Saída limpa para CI: SARIF em arquivo, sem ruído, com gate
+# 2) Clean output for CI: SARIF to a file, no noise, with gate
 quorum scan alpine:3.18 -q -o results.sarif --fail-on critical
 echo "exit=$?"
 
-# 3) Confirmar separação de canais: stdout puro, stderr descartado
+# 3) Confirm channel separation: clean stdout, stderr discarded
 quorum scan . -f json 2>/dev/null | jq '.summary'
 
-# 4) Logs estruturados (JSONL em stderr) para ingestão em coletor
+# 4) Structured logs (JSONL on stderr) for ingestion into a collector
 quorum scan . --log-format json 2> quorum.log
 jq -c 'select(.msg | startswith("done"))' quorum.log
 
-# 5) Forçar erro de validação (exit 2) e ver a mensagem
+# 5) Force a validation error (exit 2) and see the message
 quorum scan x --fail-on banana     # → quorum: invalid --fail-on "banana" (...)
 quorum scan x --log-format yaml    # → quorum: invalid --log-format "yaml" (want text|json)
 
-# 6) Inspecionar estados de scanner (restringindo o pool)
-quorum scan . --scanners trivy,inexistente   # → warning: unknown scanner ...
+# 6) Inspect scanner states (narrowing the pool)
+quorum scan . --scanners trivy,nonexistent   # → warning: unknown scanner ...
 
-# 7) Descobrir os 12 scanners e o que cada um suporta
+# 7) Discover the 12 scanners and what each supports
 quorum list-scanners
 
-# 8) Telemetria Prometheus em arquivo
+# 8) Prometheus telemetry to a file
 quorum scan . --metrics quorum.prom && cat quorum.prom
+
+# 9) Opt-in advisory layer (byte-identical output without --advice)
+quorum scan . --advice                       # deterministic remediation + OWASP refs
+quorum scan . --advice --advice-provider=local --fix=suggest   # opt-in local LLM + verified patch
 ```
 
-Checklist de verificação manual:
+Manual verification checklist:
 
-- [ ] `stdout` contém **apenas** o relatório (nenhum `[quorum]` nem JSON de log).
-- [ ] `stderr` contém o progresso e a tabela de _summary_ quando sem `--quiet`.
-- [ ] Com `--log-format json`, cada linha de progresso em `stderr` é um objeto JSON válido (`ts`/`level`/`msg`); a tabela de _summary_ segue em texto.
-- [ ] Com `--quiet`, `stderr` fica vazio (exceto erro fatal), inclusive sob `--log-format json`.
-- [ ] `--fail-on` produz `exit 1` quando há achado no limiar; `exit 0` caso contrário.
-- [ ] Flags inválidas produzem `exit 2` com mensagem `quorum: …`.
-- [ ] Cada scanner aparece no summary com um dos 5 _status_.
+- [ ] `stdout` contains **only** the report (no `[quorum]` nor log JSON).
+- [ ] `stderr` contains the progress and the _summary_ table when without `--quiet`.
+- [ ] With `--log-format json`, each progress line on `stderr` is a valid JSON object (`ts`/`level`/`msg`); the _summary_ table remains text.
+- [ ] With `--quiet`, `stderr` is empty (except a fatal error), including under `--log-format json`.
+- [ ] `--fail-on` produces `exit 1` when there is a finding at the threshold; `exit 0` otherwise.
+- [ ] Invalid flags produce `exit 2` with a `quorum: …` message.
+- [ ] Each scanner appears in the summary with one of the 5 _statuses_.
+- [ ] Without `--advice`, the output is byte-identical; with `--advice`, only extra `advice*` lines appear on `stderr` and advisory fields inside the report.
 
 ---
 
-## Premissas
+## Assumptions
 
-1. **Fonte da verdade é o código.** Tudo aqui foi verificado em
+1. **The source of truth is the code.** Everything here was verified in
    `cmd/quorum/{main.go,root.go,scan.go}`,
    `internal/orchestrator/orchestrator.go`, `internal/adapter/*.go` (12 adapters),
-   `internal/report/{report,sarif,json,metrics}.go` e
-   `internal/severity/severity.go` na versão atual do repositório (v0.7.4).
-2. **Ausência de cor/ANSI** foi inferida de uma busca por `color`/`NO_COLOR`/
-   `isatty`/`IsTerminal` no código Go, que **não** retornou implementação de
-   coloração (a única ocorrência de `color` está em `action.yml`, que é a cor do
-   _badge_ da Action no Marketplace, não saída de terminal). Se cor for
-   adicionada no futuro, a seção de Acessibilidade precisará ser revista.
-3. **O exemplo de tabela de _summary_** na [§4](#4-tabela-de-summary) é
-   ilustrativo (valores fictícios), mas o **layout** e os **nomes de scanner**
-   seguem exatamente os `Fprintf` de `printSummary` e os `Name()` dos adapters.
-4. **`--log-format` só governa os logs de progresso** da closure `logf`. O
-   _summary_ (`printSummary`), o relatório (`--format`) e o erro fatal de
-   `main()` são independentes de `--log-format`, conforme verificado no código.
-5. **Detalhes de degradação graciosa** (OSV offline, cache de alias, crosswalk
-   fallback, `--metrics`) são tocados aqui só onde afetam a UX de terminal; o
-   tratamento completo pertence aos documentos de orquestração/alias/telemetria.
-6. **Mensagens de runtime estão em inglês** no código; esta documentação é
-   pt-BR e traduz o _significado_, não o literal das strings emitidas.
-7. **Cross-links** para outros documentos do diretório `docs/` (ex.: alias,
-   supply chain) usam o padrão `NN-arquivo.md`; alguns alvos podem ainda não
-   existir no momento da escrita deste arquivo.
+   `internal/report/{report,sarif,json,metrics}.go` and
+   `internal/severity/severity.go` in the current repository version (v0.8.3).
+2. **Absence of color/ANSI** was inferred from a search for `color`/`NO_COLOR`/
+   `isatty`/`IsTerminal` in the Go code, which did **not** return a coloring
+   implementation (the only occurrence of `color` is in `action.yml`, which is
+   the Action _badge_ color on the Marketplace, not terminal output). If color
+   is added in the future, the Accessibility section will need revision.
+3. **The _summary_ table example** in [§4](#4-summary-table) is illustrative
+   (fictional values), but the **layout** and the **scanner names** follow
+   exactly the `Fprintf` of `printSummary` and the `Name()` of the adapters.
+4. **`--log-format` only governs the progress logs** of the `logf` closure. The
+   _summary_ (`printSummary`), the report (`--format`) and the fatal error from
+   `main()` are independent of `--log-format`, as verified in the code.
+5. **Graceful-degradation details** (OSV offline, alias cache, crosswalk
+   fallback, `--metrics`, unreachable advisory model) are touched here only
+   where they affect the terminal UX; the full treatment belongs to the
+   orchestration/alias/telemetry documents.
+6. **The advisory layer is opt-in and off by default.** Without `--advice`, the
+   output is byte-identical and the AI-free deterministic core is unchanged;
+   only Phases 1 and 3 involve a model, and both degrade gracefully. Every AI
+   attachment is labeled "AI-generated, advisory only".
+7. **Runtime messages are in English** in the code; this is the default
+   documentation and translates the _meaning_, not the literal emitted strings.
+   A Brazilian-Portuguese version exists as `08-frontend.pt.md`.
+8. **Cross-links** to other documents in the `docs/` directory (e.g. alias,
+   supply chain) use the `NN-file.md` pattern; some targets may not yet exist at
+   the time this file is written.
