@@ -1,137 +1,143 @@
-# Visão Geral
+# Overview
 
-O **Quorum** (`quorum-sec-scan`, v0.7.4) é uma ferramenta **CLI/Docker** de *consensus security scanning*: ela orquestra um *pool* de **12 scanners** de segurança open source (Trivy, Grype, Checkov, KICS, Terrascan, tfsec, Regula, Conftest, Dockle, Kubescape, Polaris, kube-score) sobre um alvo, normaliza todos os achados para um modelo canônico, resolve aliases de vulnerabilidade, correlaciona findings equivalentes entre as ferramentas e emite **um único relatório** que informa **quantos e quais** scanners detectaram cada problema — acrescido de um *score* de confiança derivado desse consenso. O Quorum **não é mais um scanner**: é a camada leve de correlação + consenso sobre as ferramentas que você já confia, projetada para rodar dentro de um *pipeline* de CI/CD e barrar um *build* via *exit code*. Este documento descreve objetivo, problema resolvido, público-alvo, personas, benefícios, diferenciais e casos de uso.
+**Quorum** (`quorum-sec-scan`, v0.8.3) is a **CLI/Docker** *consensus security scanning* tool: it orchestrates a *pool* of **12 open-source** security scanners (Trivy, Grype, Checkov, KICS, Terrascan, tfsec, Regula, Conftest, Dockle, Kubescape, Polaris, kube-score) over a target, normalizes every finding into a canonical model, resolves vulnerability aliases, correlates equivalent findings across tools, and emits **a single report** that tells you **how many and which** scanners detected each problem — plus a confidence *score* derived from that consensus. Quorum **is not yet another scanner**: it is the lightweight correlation + consensus layer on top of the tools you already trust, designed to run inside a CI/CD *pipeline* and block a *build* via *exit code*. An **opt-in advisory layer** (`--advice`) can additionally attach curated remediation, OWASP references, and — when explicitly enabled — AI recommendations; it is presentation-only and never alters the deterministic core. This document describes the goal, the problem solved, the target audience, personas, benefits, differentiators, and use cases.
 
-> Referências de código verificadas para este documento: [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md), [`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go), [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/internal/adapter), [`crosswalk/`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/crosswalk).
+> Code references verified for this document: [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md), [`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md), [`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go), [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/internal/adapter), [`crosswalk/`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/crosswalk).
 
 ---
 
-## 1. Objetivo do sistema
+## 1. System goal
 
-O objetivo do Quorum é **transformar múltiplos relatórios de scanners incompatíveis em um único relatório consolidado e priorizável**, no qual cada finding carrega evidência de consenso (quantas e quais engines o detectaram) e um score de confiança calculado, de forma **determinística** e **acionável em CI/CD**.
+Quorum's goal is to **turn multiple incompatible scanner reports into a single consolidated, prioritizable report**, in which each finding carries consensus evidence (how many and which engines detected it) and a computed confidence score, in a **deterministic** and **CI/CD-actionable** way.
 
-Em termos operacionais, o Quorum entrega:
+Operationally, Quorum delivers:
 
-1. **Orquestração** — roda os scanners suportados para o alvo em paralelo, com *timeout* por scanner.
-2. **Normalização** — converte a saída de cada ferramenta em um `model.Finding` canônico (uma única escala de severidade, PURLs para pacotes, AVD/CIS/categoria para controles).
-3. **Resolução de aliases** — unifica `CVE-…` e `GHSA-…` do mesmo bug (apenas para `VULN`) via aliases locais → cache local → OSV.dev (CVE preferido).
-4. **Correlação** — agrupa findings equivalentes por um `correlationKey` determinístico, específico por tipo.
-5. **Consenso** — calcula `detectionCount` e `confidence` (0..1) para cada grupo.
-6. **Relatório** — emite SARIF (primário), JSON ou XML, sempre com o **status por scanner**.
+1. **Orchestration** — runs the supported scanners against the target in parallel, with a per-scanner *timeout*.
+2. **Normalization** — converts each tool's output into a canonical `model.Finding` (a single severity scale, PURLs for packages, AVD/CIS/category for controls).
+3. **Alias resolution** — unifies `CVE-…` and `GHSA-…` of the same bug (only for `VULN`) via local aliases → local cache → OSV.dev (CVE preferred).
+4. **Correlation** — groups equivalent findings by a deterministic, type-specific `correlationKey`.
+5. **Consensus** — computes `detectionCount` and `confidence` (0..1) for each group.
+6. **Report** — emits SARIF (primary), JSON, or XML, always with the **per-scanner status**.
 
 ```text
 target → normalize → resolve aliases → correlate → score → report (SARIF/JSON/XML)
 ```
 
-Pipeline conforme [`DESIGN.md` §3](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) e o estágio-a-estágio descrito no [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md).
+Pipeline per [`DESIGN.md` §3](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) and the stage-by-stage description in [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md).
 
 ---
 
-## 2. Problema resolvido
+## 2. Problem solved
 
-Diferentes scanners encontram problemas **sobrepostos mas não idênticos** e os reportam em formatos incompatíveis. Quem roda três ferramentas obtém três relatórios, findings duplicados e **nenhum sinal** sobre quais findings estão *corroborados*. Daí decorrem dores concretas:
+Different scanners find **overlapping but not identical** problems and report them in incompatible formats. Whoever runs three tools gets three reports, duplicated findings, and **no signal** about which findings are *corroborated*. This leads to concrete pains:
 
-| Dor sem o Quorum | Como o Quorum resolve |
-|------------------|-----------------------|
-| N scanners → N relatórios em formatos distintos | Modelo canônico único (`model.Finding`) + um relatório consolidado |
-| Findings duplicados (o mesmo CVE em Trivy e Grype) | Correlação por `correlationKey` determinístico + dedup |
-| `GHSA-…` (Grype) e `CVE-…` (Trivy) tratados como bugs diferentes | Alias Resolver unifica para a forma canônica (CVE preferido) |
-| Misconfig de IaC igual em Checkov/KICS/Terrascan/tfsec/Regula sem sinal de convergência | Crosswalk `regra → controle canônico` (hub AVD) correlaciona entre engines |
-| Postura de K8s repetida em Kubescape/Polaris/kube-score sem consolidação | Crosswalk `k8s.yaml` (hub C-#### do Kubescape) correlaciona os três engines |
-| Sem sinal de corroboração entre ferramentas | `detectionCount` + `detectedBy` + `confidence` por finding |
-| "0 findings" interpretado como "está seguro" | **Status por scanner** explícito (`ran`/`skipped`/`unavailable`/`error`/`timeout`) |
-| Dedup temporal manual entre execuções de CI | `partialFingerprints["quorum/v1"] = sha256(correlationKey)` no SARIF |
-| Imagens/binários de scanner como vetor de *supply chain* | Distribuição assinada keyless (cosign) + atestação SLSA build-provenance + SBOM SPDX atestada |
+| Pain without Quorum | How Quorum solves it |
+|---------------------|----------------------|
+| N scanners → N reports in distinct formats | Single canonical model (`model.Finding`) + one consolidated report |
+| Duplicated findings (the same CVE in Trivy and Grype) | Correlation by deterministic `correlationKey` + dedup |
+| `GHSA-…` (Grype) and `CVE-…` (Trivy) treated as different bugs | Alias Resolver unifies to the canonical form (CVE preferred) |
+| Identical IaC misconfig in Checkov/KICS/Terrascan/tfsec/Regula with no convergence signal | Crosswalk `rule → canonical control` (AVD hub) correlates across engines |
+| K8s posture repeated in Kubescape/Polaris/kube-score with no consolidation | Crosswalk `k8s.yaml` (Kubescape C-#### hub) correlates the three engines |
+| No corroboration signal across tools | `detectionCount` + `detectedBy` + `confidence` per finding |
+| "0 findings" read as "it's safe" | Explicit **per-scanner status** (`ran`/`skipped`/`unavailable`/`error`/`timeout`) |
+| Manual temporal dedup across CI runs | `partialFingerprints["quorum/v1"] = sha256(correlationKey)` in SARIF |
+| Scanner images/binaries as a *supply chain* vector | Keyless signed distribution (cosign) + SLSA build-provenance attestation + attested SPDX SBOM |
 
-**Princípio orientador:** *false split > false merge.* Na dúvida, o Quorum mantém os findings separados e os marca como `unmapped` — um *merge* errado **esconde risco**. (Ver [`DESIGN.md` §6](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md), "Regra do não-match".)
+**Guiding principle:** *false split > false merge.* When in doubt, Quorum keeps findings separate and marks them `unmapped` — a wrong *merge* **hides risk**. (See [`DESIGN.md` §6](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md), "No-match rule".)
 
-### O que o problema NÃO é (escopo)
+### What the problem is NOT (scope)
 
-O Quorum **não** se propõe a ser:
+Quorum does **not** aim to be:
 
-- um scanner novo (ele reusa scanners OSS existentes);
-- uma solução de *runtime security* (modelo de *stream*, fora de escopo — proposta futura no roadmap);
-- uma plataforma com painel web, *daemon* ou serviço persistente.
+- a new scanner (it reuses existing OSS scanners);
+- a *runtime security* solution (*stream* model, out of scope — a future proposal on the roadmap);
+- a platform with a web dashboard, *daemon*, or persistent service.
+
+The **advisory layer** does not change this scope: it is opt-in, presentation-only, and off by default. Without `--advice`, output is byte-identical, the deterministic core has no AI, and any AI recommendation is strictly opt-in (see [§7 Differentiators](#7-differentiators) and [§9 Assumptions](#9-assumptions)).
 
 ---
 
-## 3. Público-alvo
+## 3. Target audience
 
-O Quorum é destinado a equipes que **já operam scanners OSS** e precisam consolidar e priorizar resultados dentro de *pipelines* automatizados:
+Quorum is aimed at teams that **already operate OSS scanners** and need to consolidate and prioritize results within automated *pipelines*:
 
-- Equipes de **AppSec / DevSecOps** que mantêm *security gates* em CI/CD.
-- **Times de plataforma / engenharia de produtividade** que padronizam tooling de segurança entre repositórios.
-- **Engenheiros de Cloud/IaC** que validam Terraform e manifests K8s multi-cloud (AWS/Azure/GCP) antes do *apply*.
-- **Tech Leads / mantenedores** que precisam de um sinal confiável (consenso) para decidir o que bloqueia um merge.
-- **Auditores de compliance** que precisam de evidência rastreável (controles canônicos AVD/CIS, status por scanner, fingerprints estáveis).
+- **AppSec / DevSecOps** teams that maintain *security gates* in CI/CD.
+- **Platform / developer-productivity teams** that standardize security tooling across repositories.
+- **Cloud/IaC engineers** who validate Terraform and K8s manifests across clouds (AWS/Azure/GCP) before *apply*.
+- **Tech Leads / maintainers** who need a reliable signal (consensus) to decide what blocks a merge.
+- **Compliance auditors** who need traceable evidence (AVD/CIS canonical controls, per-scanner status, stable fingerprints).
 
-> O Quorum é **CLI/Docker only**: não há frontend web, banco relacional, API REST HTTP nem IA/LLM (ver [§7 Diferenciais](#7-diferenciais) e [§9 Premissas](#9-premissas)). O público é, portanto, técnico e centrado em automação.
+> Quorum is **CLI/Docker only**: there is no web frontend, relational database, or HTTP REST API. The deterministic core has **no AI/LLM**; an **opt-in advisory layer** (local or remote) can be enabled but is off by default (see [§7 Differentiators](#7-differentiators) and [§9 Assumptions](#9-assumptions)). The audience is therefore technical and automation-centric.
 
 ---
 
 ## 4. Personas
 
-| Persona | Objetivo principal | Como usa o Quorum | Métrica de sucesso |
-|---------|--------------------|-------------------|--------------------|
-| **AppSec / DevSecOps Engineer** | Reduzir ruído e priorizar o que é real | Configura `--fail-on`, `--min-severity`, `.quorumignore`; analisa `confidence` e `detectionCount` | Menos falsos positivos no gate; findings corroborados priorizados |
-| **Tech Lead / Mantenedor** | Decidir o que bloqueia o merge sem virar gargalo | Usa o gate de PR (exit code 1) e o resumo por severidade no stderr | PRs barrados apenas quando há risco corroborado |
-| **Auditor de Compliance** | Evidência rastreável e mapeada a controles | Lê SARIF/JSON com `partialFingerprints`, controles canônicos (AVD/CIS) e status por scanner | Trilha de auditoria reproduzível; supressões sempre logadas |
-| **Plataforma / CI/CD** | Padronizar o scan entre N repositórios sem instalar scanners | Usa a imagem `:full` ou o GitHub Action composite (cosign-verificado; socket auto-montado em `type: image`) | Onboarding de repositórios sem instalar tooling local |
-| **Engenheiro de Cloud/IaC** | Validar Terraform/K8s multi-cloud antes do apply | `quorum scan . --type repo` / `--type k8s`, crosswalk regra→controle (AWS/Azure/GCP + K8s) | Misconfig e postura de IaC correlacionadas entre múltiplas engines |
+| Persona | Main goal | How they use Quorum | Success metric |
+|---------|-----------|---------------------|----------------|
+| **AppSec / DevSecOps Engineer** | Cut noise and prioritize what's real | Configures `--fail-on`, `--min-severity`, `.quorumignore`; analyzes `confidence` and `detectionCount`; optionally `--advice` for remediation | Fewer false positives at the gate; corroborated findings prioritized |
+| **Tech Lead / Maintainer** | Decide what blocks the merge without becoming a bottleneck | Uses the PR gate (exit code 1) and the per-severity summary on stderr | PRs blocked only when there is corroborated risk |
+| **Compliance Auditor** | Traceable evidence mapped to controls | Reads SARIF/JSON with `partialFingerprints`, canonical controls (AVD/CIS), and per-scanner status | Reproducible audit trail; suppressions always logged |
+| **Platform / CI/CD** | Standardize the scan across N repositories without installing scanners | Uses the `:full` image or the GitHub Action composite (cosign-verified; socket auto-mounted on `type: image`) | Repository onboarding with no local tooling install |
+| **Cloud/IaC Engineer** | Validate multi-cloud Terraform/K8s before apply | `quorum scan . --type repo` / `--type k8s`, crosswalk rule→control (AWS/Azure/GCP + K8s) | IaC misconfig and posture correlated across multiple engines |
 
 ---
 
-## 5. Benefícios
+## 5. Benefits
 
-- **Sinal em vez de ruído.** O consenso (`detectionCount` + `confidence`) separa findings corroborados de detecções isoladas; a contagem bruta **não** é confiança — a fórmula pesa diversidade de engine, severidade e confirmação autoritativa ([`DESIGN.md` §9](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)).
-- **Consenso além de SCA.** A corroboração cruzada não é mais só de vulnerabilidades: cobre **misconfig de IaC multi-cloud** (Checkov × KICS × Terrascan × tfsec × Regula × Trivy) e **postura de Kubernetes** (Kubescape × Polaris × kube-score), via crosswalk derivado de output real.
-- **Um relatório, vários formatos.** SARIF (primário, para GitHub code scanning/DefectDojo), JSON (para processamento) e XML (pipelines legados/JUnit-like).
-- **Telemetria opcional.** `--metrics` grava métricas em formato *textfile* do Prometheus; `--log-format json` emite logs de progresso estruturados (um objeto por linha) no stderr.
-- **Dedup temporal grátis.** `partialFingerprints["quorum/v1"]` permite que ferramentas externas reconheçam o mesmo finding entre execuções.
-- **Resiliência operacional.** Scanner ausente vira `unavailable` e é pulado — o scan **nunca falha só porque uma ferramenta não está instalada**. *Timeout*/OOM são distinguidos de "não instalado" via *probe* de versão. Caps de DoS limitam saída (`QUORUM_MAX_OUTPUT_BYTES`, 512 MiB) e tamanho de alvo (`QUORUM_MAX_TARGET_BYTES`, 20 GiB).
-- **Honestidade sobre cobertura.** *"0 findings is not proof of safety"* é parte do produto: o status por scanner deixa explícito se algo de fato rodou.
-- **Gate de CI direto.** Exit code: `0` = ok / nenhum finding atingiu `--fail-on`; `1` = gate disparou; `2` = erro de uso/runtime.
-- **Cadeia de suprimentos verificável.** Imagens e binários assinados keyless com cosign (OIDC) + atestação SLSA build-provenance + SBOM SPDX atestada, verificáveis no release.
-- **Determinismo.** `correlationKey` e `Fingerprint = sha256(correlationKey)` são funções puras dos dados normalizados → relatórios reproduzíveis.
+- **Signal instead of noise.** Consensus (`detectionCount` + `confidence`) separates corroborated findings from isolated detections; the raw count is **not** confidence — the formula weighs engine diversity, severity, and authoritative confirmation ([`DESIGN.md` §9](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)).
+- **Consensus beyond SCA.** Cross-corroboration is no longer only about vulnerabilities: it covers **multi-cloud IaC misconfig** (Checkov × KICS × Terrascan × tfsec × Regula × Trivy) and **Kubernetes posture** (Kubescape × Polaris × kube-score), via a crosswalk derived from real output.
+- **One report, multiple formats.** SARIF (primary, for GitHub code scanning/DefectDojo), JSON (for processing), and XML (legacy/JUnit-like pipelines).
+- **Optional telemetry.** `--metrics` writes metrics in Prometheus *textfile* format; `--log-format json` emits structured progress logs (one object per line) on stderr.
+- **Free temporal dedup.** `partialFingerprints["quorum/v1"]` lets external tools recognize the same finding across runs.
+- **Operational resilience.** A missing scanner becomes `unavailable` and is skipped — the scan **never fails just because a tool is not installed**. *Timeout*/OOM are distinguished from "not installed" via a version *probe*. DoS caps limit output (`QUORUM_MAX_OUTPUT_BYTES`, 512 MiB) and target size (`QUORUM_MAX_TARGET_BYTES`, 20 GiB).
+- **Honesty about coverage.** *"0 findings is not proof of safety"* is part of the product: the per-scanner status makes explicit whether anything actually ran.
+- **Direct CI gate.** Exit code: `0` = ok / no finding reached `--fail-on`; `1` = gate triggered; `2` = usage/runtime error.
+- **Opt-in advisory layer.** `--advice` attaches curated remediation templates + OWASP references (deterministic, no model) and, optionally, a natural-language recommendation from a `local` or `remote` provider — always labeled *"AI-generated, advisory only"*. It is presentation-only: it never touches `correlationKey`, `fingerprint`, `confidence`, aggregated severity, or the fail-on gate.
+- **Verifiable supply chain.** Images and binaries keyless-signed with cosign (OIDC) + SLSA build-provenance attestation + attested SPDX SBOM, verifiable at release. The knowledge pack + crosswalk also ship a SLSA build-provenance attestation each release.
+- **Determinism.** `correlationKey` and `Fingerprint = sha256(correlationKey)` are pure functions of the normalized data → reproducible reports.
 
 ---
 
-## 6. Diagrama de contexto
+## 6. Context diagram
 
 ```mermaid
 flowchart TB
-    subgraph atores["Atores e gatilhos"]
+    subgraph atores["Actors and triggers"]
         dev["Dev / Tech Lead<br/>(PR)"]
-        ci["Pipeline CI/CD<br/>(GitHub Action / GitLab)"]
+        ci["CI/CD Pipeline<br/>(GitHub Action / GitLab)"]
         appsec["AppSec / DevSecOps"]
-        auditor["Auditor de Compliance"]
+        auditor["Compliance Auditor"]
     end
 
     subgraph quorum["Quorum (CLI / Docker)"]
         orch["Orchestrator<br/>fan-out + timeout + probe"]
-        norm["Normalização<br/>model.Finding"]
+        norm["Normalization<br/>model.Finding"]
         alias["Alias Resolver<br/>(VULN)"]
         corr["Correlator<br/>correlationKey"]
         cons["Consensus<br/>detectionCount + confidence"]
+        adv["Advisory layer<br/>(--advice, opt-in)"]
         rep["Reporters<br/>SARIF / JSON / XML"]
     end
 
-    subgraph scanners["Pool de 12 scanners OSS"]
+    subgraph scanners["Pool of 12 OSS scanners"]
         sca["VULN<br/>trivy · grype"]
         iac["MISCONFIG / IaC<br/>trivy · checkov · kics<br/>terrascan · tfsec · regula · conftest"]
         img["IMG_HARDENING<br/>dockle"]
         k8s["K8S_POSTURE<br/>kubescape · polaris · kube-score"]
     end
 
-    subgraph ext["Serviços e dados externos"]
-        osv["OSV.dev<br/>(aliases, opcional)"]
-        cw["Crosswalk YAML<br/>aws/azure/gcp/k8s<br/>regra → controle canônico"]
-        pol["Rego local<br/>./policy (conftest)"]
-        cache[("Cache local<br/>~/.cache/quorum")]
-        ghcr["GHCR<br/>imagens assinadas + SLSA + SBOM"]
+    subgraph ext["External services and data"]
+        osv["OSV.dev<br/>(aliases, optional)"]
+        cw["Crosswalk YAML<br/>aws/azure/gcp/k8s<br/>rule → canonical control"]
+        pol["Local Rego<br/>./policy (conftest)"]
+        know["Knowledge pack<br/>+ OWASP corpus<br/>(--advice)"]
+        llm["Advice provider<br/>local/remote (opt-in)"]
+        cache[("Local cache<br/>~/.cache/quorum")]
+        ghcr["GHCR<br/>signed images + SLSA + SBOM"]
     end
 
-    subgraph consumidores["Consumidores do relatório"]
+    subgraph consumidores["Report consumers"]
         gh["GitHub code scanning"]
         dd["DefectDojo / SIEM"]
         prom["Prometheus<br/>(--metrics)"]
@@ -145,123 +151,130 @@ flowchart TB
     scanners --> norm
     pol --> iac
     norm --> alias
-    alias <-->|opcional| osv
+    alias <-->|optional| osv
     alias <--> cache
     alias --> corr
     cw --> corr
     corr --> cons
-    cons --> rep
+    cons --> adv
+    know -.->|opt-in| adv
+    llm -.->|opt-in| adv
+    adv --> rep
     rep --> gh
     rep --> dd
     rep --> prom
     rep --> gate
     gate --> ci
     auditor --> rep
-    ghcr -.distribui.-> quorum
+    ghcr -.distributes.-> quorum
 ```
 
 ---
 
-## 7. Diferenciais
+## 7. Differentiators
 
-| Diferencial | O que é | Onde se vê no produto |
-|-------------|---------|-----------------------|
-| **Consenso + score** | `detectionCount` e `confidence` (0..1) por finding; confiança pondera diversidade de engine, severidade e confirmação autoritativa | `properties.detectedBy/detectionCount/confidence` no SARIF; [`DESIGN.md` §9](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) |
-| **Consenso multi-domínio** | Corroboração cruzada em VULN, MISCONFIG/IaC multi-cloud e postura K8s — não só SCA | Crosswalk `aws/azure/gcp.yaml` (hub AVD) e `k8s.yaml` (hub C-#### Kubescape) derivados de output real |
-| **false split > false merge** | Na dúvida, não une findings; controle sem mapeamento fica isolado e `unmapped` | "Regra do não-match", [`DESIGN.md` §6](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) |
-| **Transparência de status por scanner** | Todo relatório expõe `ran`/`skipped`/`unavailable`/`error`/`timeout`; *probe* de versão distingue timeout/OOM/não-instalado | Resumo no stderr ([`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), `printSummary`); *"0 findings is not proof of safety"* |
-| **Correlação determinística** | `correlationKey` por tipo + `Fingerprint = sha256(correlationKey)`; `partialFingerprints["quorum/v1"]` no SARIF | [`DESIGN.md` §6, §11](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) |
-| **Alias resolution com degradação graciosa** | CVE/GHSA unificados via OSV.dev; falha de rede não derruba o scan; `--offline` desliga OSV; cache `aliases.json` com perm 0600 e `schemaVersion` | [`DESIGN.md` §7](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md); [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) |
-| **Policy-as-code opt-in** | `conftest` avalia **o seu** Rego de `./policy` (ou `QUORUM_CONFTEST_ARGS`); sem políticas, é reportado como `error` — opt-in explícito | [`internal/adapter/conftest.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/conftest.go) |
-| **Passthrough por scanner** | `QUORUM_<SCANNER>_ARGS` anexa argumentos ao comando (ex.: `QUORUM_CHECKOV_ARGS --bc-api-key` destrava políticas Prisma) | [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) seção Scanners; inputs `*-args` na Action |
-| **Supply chain assinado e atestado** | Imagens `:full`/`:slim` e binários assinados keyless (cosign/OIDC) + SLSA build-provenance + SBOM SPDX atestada; bases pinadas por `sha256`; scanners verificados por checksum; Action composite cosign-verifica antes de rodar | [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) seção Install/CI/CD; `release.yml`, `.goreleaser.yaml` |
-| **Crosswalk plugável** | YAML `regra → controle canônico` (AVD/CIS); bundled em `/opt/quorum/crosswalk` com fallback automático | [`DESIGN.md` §8](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md); `resolveCrosswalkDir` em [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) |
-| **Baseline auditável** | `.quorumignore` por fingerprint/correlationKey; supressões **sempre logadas**, nunca descartadas em silêncio | [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) seção Baseline; `filter.Apply` |
+| Differentiator | What it is | Where it shows in the product |
+|----------------|-----------|-------------------------------|
+| **Consensus + score** | `detectionCount` and `confidence` (0..1) per finding; confidence weighs engine diversity, severity, and authoritative confirmation | `properties.detectedBy/detectionCount/confidence` in SARIF; [`DESIGN.md` §9](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) |
+| **Multi-domain consensus** | Cross-corroboration in VULN, multi-cloud MISCONFIG/IaC, and K8s posture — not just SCA | Crosswalk `aws/azure/gcp.yaml` (AVD hub) and `k8s.yaml` (Kubescape C-#### hub) derived from real output |
+| **false split > false merge** | When in doubt, findings are not merged; a control with no mapping stays isolated and `unmapped` | "No-match rule", [`DESIGN.md` §6](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) |
+| **Per-scanner status transparency** | Every report exposes `ran`/`skipped`/`unavailable`/`error`/`timeout`; a version *probe* distinguishes timeout/OOM/not-installed | Summary on stderr ([`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), `printSummary`); *"0 findings is not proof of safety"* |
+| **Deterministic correlation** | Per-type `correlationKey` + `Fingerprint = sha256(correlationKey)`; `partialFingerprints["quorum/v1"]` in SARIF | [`DESIGN.md` §6, §11](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) |
+| **Alias resolution with graceful degradation** | CVE/GHSA unified via OSV.dev; a network failure does not bring down the scan; `--offline` disables OSV; `aliases.json` cache with perm 0600 and `schemaVersion` | [`DESIGN.md` §7](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md); [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) |
+| **Opt-in advisory layer** | `--advice` attaches remediation + OWASP references (deterministic, DIGEST-PINNED corpus) and optional local/remote AI advice; `--fix=suggest` proposes a patch that must pass a *verify-the-fix* re-scan and never auto-applies | [`internal/enrich`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/internal/enrich), [`internal/rag`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/internal/rag), [`internal/advisor`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/internal/advisor); [`docs/13-ia.md`](13-ia.md) |
+| **Policy-as-code opt-in** | `conftest` evaluates **your** Rego from `./policy` (or `QUORUM_CONFTEST_ARGS`); with no policies it is reported as `error` — explicit opt-in | [`internal/adapter/conftest.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/conftest.go) |
+| **Per-scanner passthrough** | `QUORUM_<SCANNER>_ARGS` appends arguments to the command (e.g., `QUORUM_CHECKOV_ARGS --bc-api-key` unlocks Prisma policies) | [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) Scanners section; `*-args` inputs in the Action |
+| **Signed and attested supply chain** | `:full`/`:slim` images and binaries keyless-signed (cosign/OIDC) + SLSA build-provenance + attested SPDX SBOM; bases pinned by `sha256`; scanners checksum-verified; the knowledge pack + crosswalk carry their own SLSA attestation; Action composite cosign-verifies before running | [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) Install/CI/CD section; `release.yml`, `.goreleaser.yaml` |
+| **Pluggable crosswalk** | `rule → canonical control` YAML (AVD/CIS); bundled at `/opt/quorum/crosswalk` with automatic fallback | [`DESIGN.md` §8](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md); `resolveCrosswalkDir` in [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) |
+| **Auditable baseline** | `.quorumignore` by fingerprint/correlationKey; suppressions **always logged**, never silently dropped | [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) Baseline section; `filter.Apply` |
 
 ---
 
-## 8. Casos de uso
+## 8. Use cases
 
-### 8.1 Gate de Pull Request (consenso em CI)
+### 8.1 Pull Request gate (consensus in CI)
 
-Barrar um PR quando houver finding corroborado igual ou acima de um limiar, aceitando riscos já triados via baseline.
+Block a PR when there is a corroborated finding at or above a threshold, accepting risks already triaged via baseline.
 
 ```yaml
-# GitHub Actions — via Action composite (cosign-verifica a imagem :full)
-- uses: Martinez1991/quorum-sec-scan@v0   # tag móvel v0 avançada por release; pin por @<sha> em produção
+# GitHub Actions — via the composite Action (cosign-verifies the :full image)
+- uses: Martinez1991/quorum-sec-scan@v0   # moving v0 tag advanced per release; pin by @<sha> in production
   with:
     target: .
     type: repo
     fail-on: high
 ```
 
-- [ ] Defina `--fail-on` (ex.: `high` ou `critical`).
-- [ ] Crie/mantenha `.quorumignore` para riscos aceitos (com comentário e data).
-- [ ] Faça upload do SARIF para o GitHub code scanning.
-- [ ] Trate exit code `1` como gate e `2` como erro de pipeline.
+- [ ] Set `--fail-on` (e.g., `high` or `critical`).
+- [ ] Create/maintain `.quorumignore` for accepted risks (with a comment and date).
+- [ ] Upload the SARIF to GitHub code scanning.
+- [ ] Treat exit code `1` as the gate and `2` as a pipeline error.
 
-### 8.2 Scan de imagem (SCA / vulnerabilidades)
+### 8.2 Image scan (SCA / vulnerabilities)
 
-Consenso de SCA sobre uma imagem de container, com aliases CVE/GHSA unificados.
+SCA consensus over a container image, with CVE/GHSA aliases unified.
 
 ```bash
 quorum scan myimage:1.2.3 --type image --scanners trivy,grype --fail-on critical
 ```
 
-- [ ] Use `trivy` + `grype` para corroboração de VULN.
-- [ ] Mantenha `--offline` se o ambiente não puder acessar a OSV.dev (usa aliases locais + cache).
-- [ ] Para imagem **local** via `:full`/Action, compartilhe o socket do Docker (auto-montado em `type: image` na Action) — sem isso, o scan cai em *pull* e reporta falso-zero.
+- [ ] Use `trivy` + `grype` for VULN corroboration.
+- [ ] Keep `--offline` if the environment cannot reach OSV.dev (uses local aliases + cache).
+- [ ] For a **local** image via `:full`/Action, share the Docker socket (auto-mounted on `type: image` in the Action) — without it, the scan falls back to a *pull* and reports a false zero.
 
-### 8.3 Infraestrutura como Código (IaC / misconfig multi-cloud)
+### 8.3 Infrastructure as Code (IaC / multi-cloud misconfig)
 
-Consenso de misconfig sobre Terraform (AWS/Azure/GCP), com SARIF para code scanning.
+Misconfig consensus over Terraform (AWS/Azure/GCP), with SARIF for code scanning.
 
 ```bash
 quorum scan . --type repo --format sarif -o quorum.sarif
 ```
 
-- [ ] Aproveite o consenso entre Checkov, KICS, Terrascan, tfsec, Regula e Trivy (tfsec emite AVD nativo e auto-correlaciona com Trivy).
-- [ ] Garanta que o crosswalk (`crosswalk/{aws,azure,gcp}.yaml`) mapeie as regras para o controle canônico (AVD).
-- [ ] Opcional: adicione seu Rego em `./policy` para acionar `conftest` (policy-as-code).
-- [ ] Lembre-se: regra sem mapeamento fica `unmapped` (não é chutada).
+- [ ] Leverage consensus across Checkov, KICS, Terrascan, tfsec, Regula, and Trivy (tfsec emits native AVD and auto-correlates with Trivy).
+- [ ] Ensure the crosswalk (`crosswalk/{aws,azure,gcp}.yaml`) maps the rules to the canonical control (AVD).
+- [ ] Optional: add your Rego in `./policy` to trigger `conftest` (policy-as-code).
+- [ ] Optional: add `--advice` to attach remediation + OWASP references per finding (deterministic; no data leaves the host).
+- [ ] Remember: a rule with no mapping stays `unmapped` (it is not guessed).
 
-### 8.4 Postura de Kubernetes (K8s posture, multi-engine)
+### 8.4 Kubernetes posture (K8s posture, multi-engine)
 
-Avaliação de postura sobre manifests K8s, com consenso entre três engines.
+Posture evaluation over K8s manifests, with consensus across three engines.
 
 ```bash
 quorum scan ./k8s --type k8s --format json -o quorum.json
 ```
 
-- [ ] Use `--type k8s` para acionar `kubescape`, `polaris` e `kube-score` (crosswalk `k8s.yaml`, hub C-#### do Kubescape).
-- [ ] O crosswalk cobre privilege-escalation, privileged, non-root, limites de CPU/memória, probes, read-only-fs, linux-hardening, automount de service account, network-policy, host-network, host-PID/IPC, capabilities e secrets.
-- [ ] RBAC segue *single-engine* (o RBAC do Kubescape exige contexto de cluster; documentado).
-- [ ] Processe o JSON (findings + resumo por scanner + rollup de severidade) downstream.
+- [ ] Use `--type k8s` to trigger `kubescape`, `polaris`, and `kube-score` (crosswalk `k8s.yaml`, Kubescape C-#### hub).
+- [ ] The crosswalk covers privilege-escalation, privileged, non-root, CPU/memory limits, probes, read-only-fs, linux-hardening, service-account automount, network-policy, host-network, host-PID/IPC, capabilities, and secrets.
+- [ ] RBAC stays *single-engine* (Kubescape's RBAC requires cluster context; documented).
+- [ ] Process the JSON (findings + per-scanner summary + severity rollup) downstream.
 
-### 8.5 Telemetria em CI (métricas Prometheus)
+### 8.5 CI telemetry (Prometheus metrics)
 
-Exportar métricas do scan para observabilidade.
+Export scan metrics for observability.
 
 ```bash
 quorum scan . --type repo --metrics quorum.prom --log-format json
 ```
 
-- [ ] Colete `quorum.prom` como *textfile* do node_exporter/pushgateway.
-- [ ] Use `--log-format json` para ingestão estruturada dos logs de progresso.
+- [ ] Collect `quorum.prom` as a node_exporter/pushgateway *textfile*.
+- [ ] Use `--log-format json` for structured ingestion of progress logs.
+- [ ] Under `--advice`, extra metrics appear (`quorum_advice_enriched`, `quorum_advice_provider`, `quorum_advice_fix`) — including the verify-the-fix rate.
 
-> Distribuição: imagem `:full` (todos os 12 scanners, `linux/amd64`, grype DB pré-cacheado que não expira) para CI self-contained; `:slim` (orquestrador apenas, amd64+arm64) quando os scanners já estão no PATH. Binários nativos via GoReleaser. Todas as imagens/binários são assinados (cosign) e atestados (SLSA + SBOM SPDX).
+> Distribution: `:full` image (all 12 scanners, `linux/amd64`, pre-cached non-expiring grype DB) for self-contained CI; `:slim` (orchestrator only, amd64+arm64) when the scanners are already on PATH. Native binaries via GoReleaser. All images/binaries are signed (cosign) and attested (SLSA + SPDX SBOM).
 
 ---
 
-## 9. Premissas
+## 9. Assumptions
 
-- **Versão.** Documento alinhado à **v0.7.4** (revisão 2026-07-04); flags, exit codes, scanners e comandos refletem [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go) e [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/internal/adapter) lidos no momento da redação (a versão é injetada no build/release).
-- **Escopo de produto.** O Quorum é CLI/Docker only. Não há frontend web, banco de dados relacional, API REST HTTP, autenticação/contas de usuário nem IA/LLM. Itens correspondentes em templates enterprise são tratados como **N/A** por decisão de arquitetura (orquestrador *stateless* que se integra a CI/CD, não um serviço).
-- **Runtime security é N/A no presente.** Modelo de *stream* (Falco/Tetragon) está fora de escopo; aparece apenas como proposta futura no roadmap do [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md)/[`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md).
-- **Consenso por domínio.** VULN é compartilhado por grype + trivy; MISCONFIG/IaC por trivy + checkov + kics + terrascan + tfsec + regula (+ conftest, policy-as-code); K8S_POSTURE por kubescape + polaris + kube-score; IMG_HARDENING é dockle-only (sem par para consenso ainda). O RBAC do Kubescape segue single-engine por exigir contexto de cluster.
-- **Policy-as-code é opt-in.** O `conftest` não tem regras embutidas: sem Rego em `./policy` (ou via `QUORUM_CONFTEST_ARGS`), ele é reportado como `error` — comportamento esperado.
-- **Dependência opcional de rede.** A resolução de aliases via OSV.dev é opcional e degrada graciosamente; `--offline` a desabilita. O scan **não depende** de conectividade para concluir.
-- **Catálogos derivados de output real.** Os mapeamentos do crosswalk (AVD/CKV, UUIDs de KICS, C-#### de Kubescape) foram **derivados de output real** dos scanners em demos Terraform/K8s sob a regra *false split > false merge*, mas devem ser conferidos contra os catálogos oficiais antes de produção (conforme nota no [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) e [`DESIGN.md` §8](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)).
-- **Cadeia de suprimentos como fronteira de confiança.** Binários de scanner embutidos na imagem `:full` fazem parte do *trust boundary*; a release endurece isso com bases pinadas por `sha256`, scanners verificados por checksum, assinatura cosign, atestação SLSA build-provenance e SBOM SPDX. Para produção, recomenda-se pinar por digest e verificar assinaturas/atestações.
-- **`confidence`/`correlationKey` determinísticos.** Os valores de confiança e as chaves de correlação são funções dos dados normalizados; mudanças de versão de scanner podem alterar a entrada e, consequentemente, a saída.
-- **Caps de DoS.** Saída por scanner é limitada por `QUORUM_MAX_OUTPUT_BYTES` (512 MiB) e o tamanho do alvo em disco por `QUORUM_MAX_TARGET_BYTES` (20 GiB; `0` desabilita).
+- **Version.** Document aligned to **v0.8.3** (revision 2026-07-04); flags, exit codes, scanners, and commands reflect [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go), and [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/tree/main/internal/adapter) read at writing time (the version is injected at build/release).
+- **Product scope.** Quorum is CLI/Docker only. There is no web frontend, relational database, HTTP REST API, or user authentication/accounts. Corresponding items in enterprise templates are treated as **N/A** by architectural decision (a *stateless* orchestrator that integrates with CI/CD, not a service).
+- **The core has no AI; the advisory layer is opt-in.** The deterministic core has no AI. An **opt-in advisory layer** (`--advice`) can attach curated remediation + OWASP references (deterministic, no model) and, when explicitly enabled, local (`--advice-provider=local`) or remote (`--advice-provider=remote`) AI recommendations. It is **off by default**, presentation-only, and never touches `correlationKey`/`fingerprint`/`confidence`/aggregated severity/the fail-on gate; without `--advice` the output is byte-identical (see [`docs/13-ia.md`](13-ia.md)).
+- **Runtime security is N/A for now.** The *stream* model (Falco/Tetragon) is out of scope; it appears only as a future proposal on the [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md)/[`DESIGN.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) roadmap.
+- **Consensus by domain.** VULN is shared by grype + trivy; MISCONFIG/IaC by trivy + checkov + kics + terrascan + tfsec + regula (+ conftest, policy-as-code); K8S_POSTURE by kubescape + polaris + kube-score; IMG_HARDENING is dockle-only (no pair for consensus yet). Kubescape's RBAC stays single-engine because it requires cluster context.
+- **Policy-as-code is opt-in.** `conftest` has no built-in rules: with no Rego in `./policy` (or via `QUORUM_CONFTEST_ARGS`), it is reported as `error` — expected behavior.
+- **Optional network dependency.** Alias resolution via OSV.dev is optional and degrades gracefully; `--offline` disables it. The scan **does not depend** on connectivity to complete. Likewise, the advisory layer's AI providers are optional: if the model is unreachable the report ships without AI advice and the scan never fails; `remote` requires explicit consent (`--advice-allow-egress`) and is blocked by `--offline`.
+- **Catalogs derived from real output.** The crosswalk mappings (AVD/CKV, KICS UUIDs, Kubescape C-####) were **derived from real output** of the scanners in Terraform/K8s demos under the *false split > false merge* rule, but should be checked against the official catalogs before production (per the note in [`README.md`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md) and [`DESIGN.md` §8](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md)).
+- **Supply chain as a trust boundary.** Scanner binaries embedded in the `:full` image are part of the *trust boundary*; the release hardens this with `sha256`-pinned bases, checksum-verified scanners, cosign signing, SLSA build-provenance attestation, and an SPDX SBOM. The knowledge pack + crosswalk carry their own SLSA attestation (verify with `gh attestation verify knowledge/owasp/corpus.yaml`). For production, pin by digest and verify signatures/attestations.
+- **Deterministic `confidence`/`correlationKey`.** Confidence values and correlation keys are functions of the normalized data; scanner-version changes may alter the input and therefore the output.
+- **DoS caps.** Per-scanner output is limited by `QUORUM_MAX_OUTPUT_BYTES` (512 MiB) and on-disk target size by `QUORUM_MAX_TARGET_BYTES` (20 GiB; `0` disables).

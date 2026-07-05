@@ -31,8 +31,8 @@ jobs:
         with:
           python-version: "3.x"
 
-      - name: Install MkDocs Material
-        run: pip install "mkdocs-material==9.*"
+      - name: Install MkDocs Material + i18n
+        run: pip install "mkdocs-material==9.*" "mkdocs-static-i18n==1.*"
 
       - name: Build site
         run: mkdocs build --site-dir site

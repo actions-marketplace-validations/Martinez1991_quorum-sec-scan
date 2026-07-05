@@ -1,301 +1,315 @@
-# 21. Proposta — Camada de IA consultiva (opt-in)
+# 21. Proposal — Advisory AI layer (opt-in)
 
-> Versão de referência: **v0.7.4** — proposta de **2026-07-04**.
+> Reference version: **v0.8.3** — proposal from **2026-07-04**.
 >
-> **Status: FASES 0, 1, 2 e 3 IMPLEMENTADAS.**
-> **Fase 0** (`--advice`: templates + referências OWASP, `internal/enrich`) —
-> determinística, sem IA. **Fase 2** (RAG-as-artifact: corpus OWASP
-> **pinado por digest** em `knowledge/owasp/`, retrieval **léxico determinístico**
-> por padrão e **semântico** por embeddings quando disponível, `internal/rag`) —
-> também **determinística** e roda sob `--advice`. **Fase 1**
-> (`--advice-provider=local` + `--fix=suggest`: recomendação de LLM **local**,
-> aterrada no corpus RAG, e patch com _verify-the-fix_, `internal/advisor`) —
-> **opt-in, off por padrão**. O núcleo segue **100% determinístico** e, sem as
-> flags, a saída é byte-idêntica. A **Fase 3** (provedor remoto) continua
-> hipotética, com os guardrails abaixo.
+> **Status: PHASES 0, 1, 2 AND 3 IMPLEMENTED.**
+> **Phase 0** (`--advice`: templates + OWASP references, `internal/enrich`) —
+> deterministic, no AI. **Phase 2** (RAG-as-artifact: OWASP corpus
+> **digest-pinned** in `knowledge/owasp/`, **deterministic lexical** retrieval by
+> default and **semantic** via embeddings when available, `internal/rag`) — also
+> **deterministic** and runs under `--advice`. **Phase 1**
+> (`--advice-provider=local` + `--fix=suggest`: **local** LLM recommendation,
+> grounded on the RAG corpus, plus a patch with _verify-the-fix_, `internal/advisor`) —
+> **opt-in, off by default**. **Phase 3** (`--advice-provider=remote`: external
+> API, egress-gated) — **opt-in, off by default**, with the guardrails below. The
+> core stays **100% deterministic** and, without the flags, output is byte-identical.
 
-Cross-links: [13. IA (as-is)](13-ia.md) · [05. Modelo de dados](05-modelo-de-dados.md) ·
-[06. Interfaces (CLI)](06-interfaces-cli-e-formatos.md) · [12. Segurança](12-seguranca.md) ·
+Cross-links: [13. AI (as-is)](13-ia.md) · [05. Data model](05-modelo-de-dados.md) ·
+[06. Interfaces (CLI)](06-interfaces-cli-e-formatos.md) · [12. Security](12-seguranca.md) ·
 [DESIGN.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md).
 
-Escopo desta proposta — três features solicitadas:
+Scope of this proposal — three requested features:
 
-1. **Recomendações com IA** (local-first).
-2. **Geração automática de remediações**.
-3. **RAG com documentação OWASP**.
-
----
-
-## 1. Princípio-âncora (inegociável)
-
-O diferencial do Quorum é ser **determinístico, auditável e air-gapped**: o mesmo
-input produz o mesmo `Fingerprint = sha256(correlationKey)`, e a decisão de
-pass/fail do gate é 100% reproduzível. IA generativa é probabilística. Logo, toda
-esta proposta obedece a uma única regra:
-
-> **A camada de IA é consultiva e opcional. Ela NUNCA toca `correlationKey`,
-> `fingerprint`, `confidence`, `severity` agregada, nem a decisão de exit code do
-> gate.** Ela entra **depois** do consenso, escreve em campos novos marcados
-> `aiGenerated/advisory`, e pode ser removida sem alterar nenhum byte do núcleo.
-
-Corolário de distribuição: **local-first**. Para uma ferramenta que roda em CI
-air-gapped e não pode vazar código-fonte, o provedor **local é o default** e o
-remoto é o opt-in excepcional (com egress explícito e bloqueável por `--offline`).
+1. **AI recommendations** (local-first).
+2. **Automatic remediation generation**.
+3. **RAG over OWASP documentation**.
 
 ---
 
-## 2. As três features — veredito
+## 1. Anchor principle (non-negotiable)
 
-| Feature | Valor | Risco principal | Como a proposta neutraliza |
+Quorum's differentiator is being **deterministic, auditable and air-gapped**: the
+same input produces the same `Fingerprint = sha256(correlationKey)`, and the
+gate's pass/fail decision is 100% reproducible. Generative AI is probabilistic.
+So this entire proposal obeys a single rule:
+
+> **The AI layer is advisory and optional. It NEVER touches `correlationKey`,
+> `fingerprint`, `confidence`, aggregated `severity`, or the gate's exit-code
+> decision.** It runs **after** consensus, writes into new fields marked
+> `aiGenerated/advisory`, and can be removed without changing a single byte of the
+> core.
+
+Distribution corollary: **local-first**. For a tool that runs in air-gapped CI
+and must not leak source code, the **local provider is the default** and the
+remote one is the exceptional opt-in (with explicit egress, blockable by
+`--offline`).
+
+---
+
+## 2. The three features — verdict
+
+| Feature | Value | Main risk | How the proposal neutralizes it |
 |---|---|---|---|
-| **1. Recomendações com IA** | Alto (triagem/priorização; descrições dos scanners são secas) | Alucinação; não-determinismo; prompt-injection via conteúdo do finding | Local-first; `temperature=0`+seed; **cache por fingerprint**; rotulagem `advisory` |
-| **2. Remediação automática** | Muito alto p/ IaC/K8s/Dockerfile | Patch errado "que parece seguro"; HCL que nem parseia | **2 níveis** (template determinístico + IA); **verify-the-fix loop**; `--fix=suggest` (nunca `apply`) |
-| **3. RAG com OWASP** | Alto (aterra 1 e 2 em fonte citável) | Vector DB vivo colide com "sem DB, air-gapped, determinístico" | **RAG-as-artifact**: índice pinado por digest, retrieval determinístico |
+| **1. AI recommendations** | High (triage/prioritization; scanner descriptions are terse) | Hallucination; non-determinism; prompt-injection via finding content | Local-first; `temperature=0`+seed; **cache by fingerprint**; `advisory` labeling |
+| **2. Automatic remediation** | Very high for IaC/K8s/Dockerfile | Wrong patch "that looks safe"; HCL that does not even parse | **2 levels** (deterministic template + AI); **verify-the-fix loop**; `--fix=suggest` (never `apply`) |
+| **3. RAG over OWASP** | High (grounds 1 and 2 in a citable source) | A live vector DB clashes with "no DB, air-gapped, deterministic" | **RAG-as-artifact**: digest-pinned index, deterministic retrieval |
 
 ---
 
-## 3. Arquitetura — onde encaixa
+## 3. Architecture — where it fits
 
-Um **novo estágio `advisor`** roda **após** o merge/consenso, sobre
-`[]model.MergedFinding`, atrás de uma interface plugável no espírito dos adapters
-(`internal/adapter`) e do alias resolver (`internal/alias`).
+A **new `advisor` stage** runs **after** merge/consensus, over
+`[]model.MergedFinding`, behind a pluggable interface in the spirit of the
+adapters (`internal/adapter`) and the alias resolver (`internal/alias`).
 
 ```mermaid
 flowchart LR
-  C["correlate + consensus<br/>(determinístico — núcleo)"] --> R0["MergedFinding[]"]
-  R0 --> G{"--advice / --fix<br/>ligados?"}
-  G -- não --> OUT["report SARIF/JSON/XML<br/>(idêntico ao de hoje)"]
-  G -- sim --> ADV["advisor stage (opcional)"]
-  subgraph ADV_INNER["advisor (nunca toca o núcleo)"]
-    T["Nível A: template<br/>remediação por canonicalControl"]
-    KB["retrieval OWASP<br/>(artefato pinado)"]
-    L["Nível B: LLM local<br/>(temp=0, cache p/ fingerprint)"]
-    V["verify-the-fix<br/>re-scan do arquivo corrigido"]
+  C["correlate + consensus<br/>(deterministic — core)"] --> R0["MergedFinding[]"]
+  R0 --> G{"--advice / --fix<br/>enabled?"}
+  G -- no --> OUT["report SARIF/JSON/XML<br/>(identical to today)"]
+  G -- yes --> ADV["advisor stage (optional)"]
+  subgraph ADV_INNER["advisor (never touches the core)"]
+    T["Level A: template<br/>remediation by canonicalControl"]
+    KB["OWASP retrieval<br/>(pinned artifact)"]
+    L["Level B: local LLM<br/>(temp=0, cache by fingerprint)"]
+    V["verify-the-fix<br/>re-scan of the fixed file"]
     T --> L
     KB --> L
     L --> V
   end
-  ADV --> OUT2["report + campos advice/remediation/references<br/>(marcados aiGenerated/advisory)"]
+  ADV --> OUT2["report + advice/remediation/references fields<br/>(marked aiGenerated/advisory)"]
   classDef det fill:#dfd,stroke:#080;
   classDef ai fill:#ffe8cc,stroke:#d90;
   class C,R0,T,KB,V det;
   class L ai;
 ```
 
-Interface proposta (`internal/advisor`):
+Proposed interface (`internal/advisor`):
 
 ```go
-// Advisor produz conselho consultivo para um finding já correlacionado/scored.
-// Erro NUNCA falha o scan (degradação graciosa, igual ao OSV client §DESIGN 7).
+// Advisor produces advisory guidance for an already-correlated/scored finding.
+// An error NEVER fails the scan (graceful degradation, like the OSV client §DESIGN 7).
 type Advisor interface {
     Advise(ctx context.Context, f model.MergedFinding, kb KnowledgeBase) (Advice, error)
 }
 
-// Implementações:
-//   nullAdvisor   — default/off; retorna Advice vazio.
-//   localAdvisor  — endpoint OpenAI-compatible/Ollama em localhost.
-//   remoteAdvisor — opt-in; egress explícito; bloqueado por --offline.
+// Implementations:
+//   nullAdvisor   — default/off; returns an empty Advice.
+//   localAdvisor  — OpenAI-compatible/Ollama endpoint on localhost.
+//   remoteAdvisor — opt-in; explicit egress; blocked by --offline.
 ```
 
-Campos novos no `MergedFinding` (todos `omitempty`, **ignorados pelo gate**):
+New fields on `MergedFinding` (all `omitempty`, **ignored by the gate**):
 
 ```go
-Remediation *Remediation `json:"remediation,omitempty"` // Nível A: template determinístico
-Advice      *Advice      `json:"advice,omitempty"`       // Nível B: IA (aiGenerated:true, advisory:true)
-References  []DocRef     `json:"references,omitempty"`    // OWASP/CWE curados
+Remediation *Remediation `json:"remediation,omitempty"` // Level A: deterministic template
+Advice      *Advice      `json:"advice,omitempty"`       // Level B: AI (aiGenerated:true, advisory:true)
+References  []DocRef     `json:"references,omitempty"`    // curated OWASP/CWE
 ```
 
-Mapeamento de saída:
+Output mapping:
 
-- **SARIF**: `Remediation`/`Advice` → `result.fixes[].artifactChanges` (o GitHub
-  renderiza como *suggested change*); `References` → `result.relatedLocations` /
-  `help`. Tudo marcado `"AI-generated, advisory only"` quando vier do Nível B.
-- **JSON**: campos diretos no finding. **XML**: idem, opcionais.
+- **SARIF**: `Remediation`/`Advice` → `result.fixes[].artifactChanges` (GitHub
+  renders it as a *suggested change*); `References` → `result.relatedLocations` /
+  `help`. All marked `"AI-generated, advisory only"` when it comes from Level B.
+- **JSON**: fields directly on the finding. **XML**: same, optional.
 
 ---
 
-## 4. Feature 2 — Remediação automática (dois níveis)
+## 4. Feature 2 — Automatic remediation (two levels)
 
-**Escopo (decidido):** apenas **IaC / K8s / Dockerfile** — onde o fix é
-bem-escopado e o Quorum já tem `Location.File/StartLine/EndLine`. **SCA/CVE fica
-de fora do auto-fix** (bump de versão de dependência é arriscado e quebra build);
-para SCA, no máximo um texto "atualize `pkg` para ≥ X.Y.Z" como recomendação, sem
-patch.
+**Scope (decided):** only **IaC / K8s / Dockerfile** — where the fix is
+well-scoped and Quorum already has `Location.File/StartLine/EndLine`. **SCA/CVE is
+out of auto-fix** (dependency version bumps are risky and break builds); for SCA,
+at most a text "upgrade `pkg` to ≥ X.Y.Z" as a recommendation, no patch.
 
-### Nível A — determinístico (sem IA), construir primeiro
+### Level A — deterministic (no AI), build first
 
-Templates de correção curados, indexados por `canonicalControl` (o crosswalk já
-resolve o controle). Exemplos:
+Curated fix templates, indexed by `canonicalControl` (the crosswalk already
+resolves the control). Examples:
 
-| canonicalControl | Remediação-template |
+| canonicalControl | Remediation template |
 |---|---|
-| `AVD-AWS-0088` (S3 sem SSE) | injeta bloco `server_side_encryption_configuration` |
+| `AVD-AWS-0088` (S3 without SSE) | injects a `server_side_encryption_configuration` block |
 | `C-0017` (readOnlyRootFilesystem) | `securityContext.readOnlyRootFilesystem: true` |
-| `IMG_HARDENING` (Dockerfile sem USER) | adiciona `USER <non-root>` |
+| `IMG_HARDENING` (Dockerfile without USER) | adds `USER <non-root>` |
 
-Propriedades: auditável, air-gapped, **zero alucinação**, reproduzível. Cobre o
-top-N dos controles. **Esta camada sozinha já justifica um release.**
+Properties: auditable, air-gapped, **zero hallucination**, reproducible. Covers
+the top-N controls. **This layer alone already justifies a release.**
 
-### Nível B — IA (opt-in), para o long tail / contextualização
+### Level B — AI (opt-in), for the long tail / contextualization
 
-Usa o LLM local para gerar um **patch proposto** contra o arquivo real (ex.:
-finding sem template, ou adaptar o template ao HCL específico). Regras:
+Uses the local LLM to generate a **proposed patch** against the real file (e.g. a
+finding without a template, or adapting the template to the specific HCL). Rules:
 
-1. **`--fix=suggest` apenas** — emite o diff; **nunca** aplica (`apply` não é
-   default e exige flag/consentimento explícito).
-2. **Verify-the-fix loop** (a maior salvaguarda anti-alucinação, e a cara do
-   produto): gerar patch → **re-scanear o arquivo corrigido com o mesmo scanner**
-   → só apresentar se **(a)** o finding desapareceu **e** **(b)** o arquivo ainda
-   parseia. Patch que não passa nesse teto é descartado, não mostrado.
-3. Rotulagem `aiGenerated: true, advisory: true`.
+1. **`--fix=suggest` only** — emits the diff; **never** applies (`apply` is not a
+   default and requires an explicit flag/consent).
+2. **Verify-the-fix loop** (the biggest anti-hallucination safeguard, and the face
+   of the product): generate patch → **re-scan the fixed file with the same
+   scanner** → only present it if **(a)** the finding disappeared **and** **(b)**
+   the file still parses. A patch that fails this bar is discarded, not shown.
+3. Labeling `aiGenerated: true, advisory: true`.
 
 ```mermaid
 flowchart LR
-  F["finding + arquivo real"] --> P["LLM local propõe patch"]
-  P --> AP["aplica patch numa cópia temporária"]
-  AP --> RS["re-scan (mesmo scanner)"]
-  RS --> Q{"finding sumiu<br/>E arquivo parseia?"}
-  Q -- sim --> SHOW["emite como suggested fix (verificado)"]
-  Q -- não --> DROP["descarta (não mostra)"]
+  F["finding + real file"] --> P["local LLM proposes patch"]
+  P --> AP["applies patch to a temporary copy"]
+  AP --> RS["re-scan (same scanner)"]
+  RS --> Q{"finding gone<br/>AND file parses?"}
+  Q -- yes --> SHOW["emit as suggested fix (verified)"]
+  Q -- no --> DROP["discard (not shown)"]
 ```
 
 ---
 
-## 5. Feature 3 — RAG com OWASP (as-artifact, não as-service)
+## 5. Feature 3 — RAG over OWASP (as-artifact, not as-service)
 
-**Nada de vector DB vivo.** Duas camadas:
+**No live vector DB.** Two layers:
 
-### Nível A — mapa curado determinístico
+### Level A — curated deterministic map
 
-Lookup table `CWE / canonicalControl / category → referências OWASP`, no mesmo
-padrão do `crosswalk/*.yaml` (YAML versionado, carregado como dado). Exemplos:
+Lookup table `CWE / canonicalControl / category → OWASP references`, in the same
+pattern as `crosswalk/*.yaml` (versioned YAML, loaded as data). Examples:
 
-| Chave | Referência OWASP |
+| Key | OWASP reference |
 |---|---|
 | `CWE-311` (encryption) | OWASP Cryptographic Failures / Transport Layer Security Cheat Sheet |
 | `K8S_POSTURE` | OWASP Kubernetes Security Cheat Sheet |
 | `CWE-284` (network/access) | OWASP Access Control / Authorization Cheat Sheet |
 
-100% determinístico, sem embeddings, sem modelo. Cobre ~80% do valor.
+100% deterministic, no embeddings, no model. Covers ~80% of the value.
 
-### Nível B — retrieval semântico sobre artefato pinado
+### Level B — semantic retrieval over a pinned artifact
 
-Corpus OWASP (ASVS, Cheat Sheets, Top 10, K8s/IaC) **chunked + embeddado em
-build-time** num índice **read-only, versionado e pinado por digest**, distribuído
-como:
+OWASP corpus (ASVS, Cheat Sheets, Top 10, K8s/IaC) **chunked + embedded at
+build-time** into a **read-only, versioned, digest-pinned** index, distributed as:
 
-- artefato no `:full` (ao lado do crosswalk), **ou**
-- OCI artifact separado `quorum-knowledge@sha256:…`, **atestado igual às base
+- an artifact in `:full` (alongside the crosswalk), **or**
+- a separate OCI artifact `quorum-knowledge@sha256:…`, **attested like the base
   images** (SLSA + SBOM).
 
-Retrieval em CI = k-NN sobre índice **imutável** → air-gap preservado e
-**reproduzível** (índice não muda entre runs). O embedding roda local (mesmo
-runtime do LLM). Sem chamadas externas.
+Retrieval in CI = k-NN over an **immutable** index → air-gap preserved and
+**reproducible** (the index does not change between runs). Embedding runs locally
+(same runtime as the LLM). No external calls.
 
-**Licença:** conteúdo OWASP é **CC-BY-SA** → exige atribuição em
+**License:** OWASP content is **CC-BY-SA** → requires attribution in
 [THIRD_PARTY_NOTICES.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/THIRD_PARTY_NOTICES.md)
-e preservação de licença no artefato de conhecimento.
+and license preservation in the knowledge artifact.
 
 ---
 
-## 6. Feature 1 — Recomendações com IA (reprodutíveis por cache)
+## 6. Feature 1 — AI recommendations (reproducible via cache)
 
-Recomendação/triagem em linguagem natural para um finding já correlacionado
-(prioridade, "por que isto importa aqui", próximos passos), aterrada nas
-`References` OWASP (Feature 3) e no template (Feature 2). Melhorias que a tornam
-auditável:
+Natural-language recommendation/triage for an already-correlated finding
+(priority, "why this matters here", next steps), grounded on the OWASP
+`References` (Feature 3) and the template (Feature 2). Improvements that make it
+auditable:
 
-- **Determinismo prático:** `temperature=0` + seed fixa + **modelo pinado por
+- **Practical determinism:** `temperature=0` + fixed seed + **model pinned by
   digest**.
-- **Cache por `fingerprint + modelDigest + promptVersion`** no mesmo padrão do
-  `~/.cache/quorum/aliases.json` (`0600`, `schemaVersion`). Mesmo finding + mesmo
-  modelo → **mesmo texto** (servido do cache). O não-determinismo do LLM vira
-  cacheável e reproduzível.
-- **Rotulagem** `"AI-generated, advisory only"` em toda saída.
+- **Cache by `fingerprint + modelDigest + promptVersion`** in the same pattern as
+  `~/.cache/quorum/aliases.json` (`0600`, `schemaVersion`). Same finding + same
+  model → **same text** (served from cache). The LLM's non-determinism becomes
+  cacheable and reproducible.
+- **Labeling** `"AI-generated, advisory only"` on every output.
 
 ---
 
-## 7. Flags e configuração
+## 7. Flags and configuration
 
-Consistentes com as existentes (`--offline`, `--metrics`, `--log-format`):
+Consistent with the existing ones (`--offline`, `--metrics`, `--log-format`):
 
-| Flag | Default | Efeito |
+| Flag | Default | Effect |
 |---|---|---|
-| `--advice` | `off` | liga a camada consultiva (Features 1 e 3) |
-| `--advice-provider` | `local` | `local` \| `remote` \| `none` |
-| `--advice-endpoint` | `http://localhost:11434` | endpoint OpenAI-compatible/Ollama |
-| `--advice-model` | (definido) | nome+digest do modelo local |
-| `--fix` | `off` | `off` \| `suggest` (`apply` **nunca** é default) |
-| `--offline` | (existente) | **bloqueia `remote`**; `local` continua permitido (é on-host) |
+| `--advice` | `off` | enables the advisory layer (deterministic templates + OWASP references) |
+| `--advice-provider` | `none` | `none` \| `local` \| `remote` |
+| `--advice-endpoint` | `http://localhost:11434/v1` | OpenAI-compatible base URL (local by default; for remote, e.g. `https://api.openai.com/v1`) |
+| `--advice-model` | `qwen2.5-coder:7b` | model id for `--advice-provider=local` |
+| `--advice-embed-model` | `nomic-embed-text` | embedding model for semantic OWASP retrieval / `advise-index` |
+| `--advice-cache` | `~/.cache/quorum/advice.json` | cache file for AI advice (keyed by fingerprint+model) |
+| `--advice-max` | `50` | max findings sent to the AI provider per run (`0` = no cap) |
+| `--advice-allow-egress` | `off` | consent to send findings off-host: **required** for `--advice-provider=remote` |
+| `--fix` | `off` | `off` \| `suggest` (`apply` is **never** a default) |
+| `--offline` | (existing) | **blocks `remote`**; `local` stays allowed (it is on-host) |
 
-Sem nenhuma flag ligada, a saída é **byte-idêntica** à de hoje.
+New subcommand `quorum advise-index` embeds the OWASP corpus (preserving the
+digest pin); after that, `scan --advice --advice-provider local` auto-picks
+semantic retrieval. With no flag enabled, output is **byte-identical** to today's.
 
 ---
 
-## 8. Guardrails (expande [13-ia §6](13-ia.md))
+## 8. Guardrails (expands [13-ia §6](13-ia.md))
 
-| Guardrail | Regra |
+| Guardrail | Rule |
 |---|---|
-| Opt-in explícito | Tudo atrás de flag, **off por padrão** |
-| Núcleo intocável | IA não altera correlação, fingerprint, confidence, severidade agregada ou exit code |
-| Determinismo do gate | Decisão pass/fail permanece 100% determinística |
-| Local-first | Provedor `local` é default; `remote` exige opt-in e é bloqueado por `--offline` |
-| Privacidade | Enviar só o finding normalizado ao modelo local; **nunca** código bruto a serviço remoto sem consentimento |
-| Anti prompt-injection | Conteúdo de finding tratado como **dado**, sanitizado/escapado; nunca como instrução |
-| Verify-the-fix | Todo patch do Nível B re-scaneado; só apresenta se o finding some e o arquivo parseia |
-| Rotulagem | Toda saída de modelo marcada `"AI-generated, advisory only"` |
-| Reprodutibilidade | `temperature=0`, seed, modelo pinado por digest, cache por fingerprint |
-| Supply chain do modelo | Artefato do modelo e índice OWASP **pinados por digest e atestados** (igual às base images `@sha256` e ao grype DB) |
-| Custo/limites | Timeout, retries, fallback gracioso (padrão do OSV client); IA fora do ar → relatório sai sem `advice`, scan nunca falha |
-| Evals | Suite de avaliação (incl. taxa do verify-the-fix) antes de promover qualquer recurso a default |
+| Explicit opt-in | Everything behind a flag, **off by default** |
+| Untouchable core | AI does not alter correlation, fingerprint, confidence, aggregated severity or exit code |
+| Gate determinism | The pass/fail decision stays 100% deterministic |
+| Local-first | The `local` provider is the reference on-host mode; `remote` needs opt-in and is blocked by `--offline` |
+| Privacy | Send only the normalized finding to the model; remote requires `--advice-allow-egress` and **refuses `--fix`** (no source upload) |
+| Anti prompt-injection | Finding content treated as **data**, sanitized/escaped; never as an instruction |
+| Verify-the-fix | Every Level B patch is re-scanned; only shown if the finding is gone and the file parses |
+| Labeling | Every model output marked `"AI-generated, advisory only"` |
+| Reproducibility | `temperature=0`, seed, model pinned by digest, cache by fingerprint |
+| Model supply chain | Model artifact and OWASP index **pinned by digest and attested** (like the base images `@sha256`, the grype DB, and the SLSA-attested knowledge pack) |
+| Cost/limits | Timeout, retries, graceful fallback (OSV client pattern); AI down → report ships without `advice`, scan never fails |
+| Evals | Evaluation suite (`internal/evals`: remediation coverage, OWASP reference relevance, verify-the-fix rate) runs in CI before promoting any feature to default |
 
-> **Atenção — o OWASP LLM Top 10 deixa de ser N/A.** O [13-ia §4](13-ia.md) lista
-> prompt-injection etc. como N/A *porque não há IA*. Ao adotar esta proposta,
-> **essa superfície reabre**: o artefato do modelo vira dependência de supply
-> chain (pinar/atestar) e o conteúdo de findings vira vetor de prompt-injection
-> (sanitizar). Reabrir o checklist de conformidade do §5.
-
----
-
-## 9. Distribuição do modelo (decidido)
-
-- O modelo local é shipado **fora do `:slim`** — só no `:full` **ou** baixado
-  **sob demanda** (pinado por digest, verificado por checksum, igual aos scanners
-  no `Dockerfile.full`). O `:slim` (orchestrator-only, multi-arch) **não** infla.
-- Alvo sugerido: modelo pequeno quantizado apto a código (ex.: Qwen2.5-Coder 7B ou
-  Llama 3.1 8B via Ollama). Decisão final na Fase 1, guiada por evals.
+> **Note — the OWASP LLM Top 10 stops being N/A.** [13-ia §4](13-ia.md) lists
+> prompt-injection etc. as N/A *because there is no AI in the core*. When the
+> advisory layer is enabled, **that surface reopens**: the model artifact becomes
+> a supply-chain dependency (pin/attest) and finding content becomes a
+> prompt-injection vector (sanitize). Reopen the compliance checklist of §5.
 
 ---
 
-## 10. Roadmap faseado (cada fase é útil sozinha)
+## 9. Model distribution (decided)
 
-| Fase | Entrega | IA? | Risco |
+- The local model ships **outside `:slim`** — only in `:full` **or** downloaded
+  **on demand** (pinned by digest, checksum-verified, like the scanners in
+  `Dockerfile.full`). The `:slim` (orchestrator-only, multi-arch) does **not**
+  bloat.
+- Default target: a small quantized code-capable model (e.g. Qwen2.5-Coder 7B or
+  Llama 3.1 8B via Ollama). The shipped `--advice-model` default is
+  `qwen2.5-coder:7b`, guided by evals.
+
+---
+
+## 10. Phased roadmap (each phase is useful on its own)
+
+| Phase | Delivery | AI? | Risk |
 |---|---|---|---|
-| **0** ✅ **implementada** | Templates de remediação por `canonicalControl` + mapa controle/categoria/tipo → OWASP (Níveis A de 2 e 3). Flag `--advice`, pacote `internal/enrich`, `knowledge/*.yaml` | Não | **Zero** — 100% on-brand |
-| **1** ✅ **implementada** | `localAdvisor` (OpenAI-compatible/Ollama): recomendações + patch sob `--fix=suggest` com **verify-the-fix**, cache por fingerprint, rotulagem, degradação graciosa. Pacote `internal/advisor`; flags `--advice-provider/-endpoint/-model/-cache/-max`, `--fix` | Sim (local) | Baixo (opt-in, verificado) |
-| **2** ✅ **implementada** | RAG-as-artifact: corpus OWASP **pinado por digest** (`knowledge/owasp/`), retrieval **léxico** (default, sem modelo) + **semântico** por embeddings quando disponível; anexa referências e aterra o prompt da Fase 1. `internal/rag` | Léxico: não; semântico: local | Médio (peso/supply chain) |
-| **3** ✅ **implementada** | Provedor `remote` opt-in: API externa autenticada (`QUORUM_ADVICE_API_KEY`), **egress explícito** (`--advice-allow-egress`), **bloqueado por `--offline`**, **recusa `--fix`** (sem upload de código); só o finding normalizado sai. `advisor.NewRemoteClient` | Sim (remoto) | Médio (privacidade) |
+| **0** ✅ **implemented** | Remediation templates by `canonicalControl` + control/category/type → OWASP map (Level A of 2 and 3). Flag `--advice`, package `internal/enrich`, `knowledge/*.yaml` | No | **Zero** — 100% on-brand |
+| **1** ✅ **implemented** | `localAdvisor` (OpenAI-compatible/Ollama): recommendations + patch under `--fix=suggest` with **verify-the-fix**, cache by fingerprint, labeling, graceful degradation. Package `internal/advisor`; flags `--advice-provider/-endpoint/-model/-cache/-max`, `--fix` | Yes (local) | Low (opt-in, verified) |
+| **2** ✅ **implemented** | RAG-as-artifact: OWASP corpus **pinned by digest** (`knowledge/owasp/corpus.yaml`), **lexical** retrieval (default, no model) + **semantic** via embeddings when available; attaches references and grounds the Phase 1 prompt. Subcommand `advise-index`, package `internal/rag` | Lexical: no; semantic: local | Medium (weight/supply chain) |
+| **3** ✅ **implemented** | `remote` provider opt-in: authenticated external API (`QUORUM_ADVICE_API_KEY`), **explicit egress** (`--advice-allow-egress`), **blocked by `--offline`**, **refuses `--fix`** (no source upload); only the normalized finding leaves the host. `advisor.NewRemoteClient` | Yes (remote) | Medium (privacy) |
 
-Recomendação: **começar pela Fase 0**, que entrega a maior fatia do valor com
-risco zero e mantém a promessa determinística intacta.
+Observability: under `--advice`, Quorum exports `quorum_advice_enriched{kind=remediation|references|recommendation}`,
+`quorum_advice_provider{provider}`, and `quorum_advice_fix{stage=proposed|verified}`
+(verified/proposed = the verify-the-fix rate).
+
+Recommendation: **start with Phase 0**, which delivers the largest slice of value
+at zero risk and keeps the deterministic promise intact.
 
 ---
 
-## Premissas
+## Assumptions
 
-- Esta proposta é **especulativa** e não representa compromisso de roadmap; o
-  estado as-is (sem IA) está em [13-ia](13-ia.md) e continua válido até haver
-  código.
-- Assumiu-se que a camada `advisor` roda estritamente **após** o consenso, sobre
-  `[]MergedFinding`, sem realimentar o núcleo — consistente com o pipeline atual
+- The as-is state (no AI in the core) lives in [13-ia](13-ia.md) and remains the
+  honest framing: the core has no AI, and this advisory layer is opt-in and off by
+  default.
+- The `advisor` layer runs strictly **after** consensus, over `[]MergedFinding`,
+  without feeding back into the core — consistent with the current pipeline
   ([04-arquitetura](04-arquitetura.md), [05-modelo-de-dados](05-modelo-de-dados.md)).
-- Assumiu-se que o `Location.File/StartLine/EndLine` do modelo é suficiente para
-  localizar o trecho a corrigir em IaC/K8s/Dockerfile (verificado em
+- The model's `Location.File/StartLine/EndLine` is sufficient to locate the span
+  to fix in IaC/K8s/Dockerfile (verified in
   [internal/model/model.go](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/model/model.go)).
-- SCA/CVE foi **deliberadamente excluído** do auto-fix (risco de quebrar build no
-  bump de dependência); decisão registrada nesta proposta.
-- O modelo local e o índice OWASP são tratados como **dependências de supply
-  chain** (pinar por digest + atestar), o mesmo tratamento das base images e do
-  grype DB ([10-infraestrutura](10-infraestrutura.md), [12-seguranca](12-seguranca.md)).
-- "RAG-as-artifact" pressupõe índice imutável versionado; qualquer atualização do
-  corpus OWASP é uma nova versão pinada, nunca um fetch dinâmico em runtime.
+- SCA/CVE was **deliberately excluded** from auto-fix (risk of breaking builds on
+  dependency bumps); decision recorded in this proposal.
+- The local model and the OWASP index are treated as **supply-chain dependencies**
+  (pin by digest + attest), the same treatment as the base images and the grype DB
+  ([10-infraestrutura](10-infraestrutura.md), [12-seguranca](12-seguranca.md)); the
+  knowledge pack now carries a SLSA build-provenance attestation each release
+  (verify with `gh attestation verify knowledge/owasp/corpus.yaml`).
+- "RAG-as-artifact" assumes an immutable versioned index; any update to the OWASP
+  corpus is a new pinned version, never a dynamic runtime fetch.

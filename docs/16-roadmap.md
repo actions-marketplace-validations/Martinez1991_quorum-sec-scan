@@ -1,80 +1,87 @@
 # Roadmap
 
-Este documento descreve a evolução do **Quorum** (`quorum-sec-scan`),
-a ferramenta de *consensus security scanning* CLI/Docker. Ele consolida a tabela
-de roadmap publicada no [README.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md#roadmap), explicita o estado
-atual (**v0.7.4**, revisão 2026-07-04), e organiza o trabalho em fases (MVP / V1
-/ Expansão / V2 / V3 / Longo prazo) com **objetivos**, **entregáveis** e
-**critérios de saída** verificáveis por fase. O documento é *as-is* sobre o que
-já existe e *forward-looking* (com rótulo claro) sobre o que ainda não existe.
+This document describes the evolution of **Quorum** (`quorum-sec-scan`),
+the *consensus security scanning* CLI/Docker tool. It consolidates the roadmap
+table published in the [README.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md#roadmap), makes the current
+state explicit (**v0.8.3**, revision 2026-07-04), and organizes the work into
+phases (MVP / V1 / Expansion / V2 / V3 / Long term) with verifiable **objectives**,
+**deliverables** and **exit criteria** per phase. The document is *as-is* about
+what already exists and *forward-looking* (with a clear label) about what does
+not exist yet.
 
-> Princípio de produto que guia todas as fases: **false split > false merge** —
-> na dúvida, o Quorum mantém findings separados e os marca como `unmapped`, pois
-> uma fusão errada esconde risco. Toda fase abaixo preserva esse invariante.
+> Product principle guiding every phase: **false split > false merge** — when in
+> doubt, Quorum keeps findings separate and marks them `unmapped`, because a
+> wrong merge hides risk. Every phase below preserves this invariant.
 
 > [!IMPORTANT]
-> O Quorum é **CLI/Docker only**: não há frontend web, banco relacional, API
-> REST de runtime, autenticação de usuários nem IA/LLM. Nenhum item deste roadmap
-> introduz essas categorias. Itens que poderiam sugerir o contrário estão
-> marcados como **Fora de escopo** com justificativa na seção dedicada.
+> Quorum is **CLI/Docker only**: there is no web frontend, relational database,
+> runtime REST API, or user authentication. No item on this roadmap introduces
+> those categories. **On AI:** the deterministic **core has no AI** — the
+> orchestration, `correlationKey`, `fingerprint`, `confidence` and the fail-on
+> gate are model-free and reproducible. Since **v0.8.x** there is an **opt-in
+> advisory layer** (`--advice`, **off by default**) that is **presentation-only**
+> and never touches the core; without the flag the output is **byte-identical**.
+> Items that could suggest otherwise are marked **Out of scope** with a rationale
+> in the dedicated section.
 
 ---
 
-## 1. Visão geral das fases
+## 1. Phase overview
 
-A numeração de fases (MVP/V1/Expansão/V2/V3) é a abstração de planejamento; ela
-mapeia para as versões SemVer reais conforme a tabela abaixo. O *trigger* de
-release é restrito a tags `v[0-9]+.[0-9]+.[0-9]+` em
+The phase numbering (MVP/V1/Expansion/V2/V3) is the planning abstraction; it maps
+to the real SemVer versions per the table below. The release *trigger* is
+restricted to `v[0-9]+.[0-9]+.[0-9]+` tags in
 [`.github/workflows/release.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/release.yml).
 
-| Fase | Versão(ões) | Tema | Status |
+| Phase | Version(s) | Theme | Status |
 |------|-------------|------|--------|
-| **MVP** | v0.1.x | SCA por consenso (Trivy + Grype), SARIF/JSON, imagem `:full` | Concluído |
-| **V1** | v0.2.x → v0.3.x | IaC (Checkov/KICS) + crosswalk, K8s/hardening (Kubescape/Dockle), XML | Concluído |
-| **Expansão** | v0.4.x → v0.7.x | +6 engines (Terrascan/tfsec/Regula/Conftest/Polaris/kube-score), consenso **multi-cloud** (AWS/Azure/GCP) e **K8s multi-engine**, métricas Prometheus, endurecimento de supply chain e segurança | **Concluído (atual: v0.7.4)** |
-| **V2** | v1.0.0 | Camada de política sobre findings normalizados (gate Rego), cache de alias persistente/compartilhável, *profiles* de imagem | Planejado |
-| **V3** | v1.x | Identidade per-resource em MISCONFIG, ampliação de crosswalk, novos engines | Planejado |
-| **Longo prazo** | v2.x+ | Módulo de runtime separado (Falco/Tetragon, modelo de stream) | Exploratório |
+| **MVP** | v0.1.x | Consensus SCA (Trivy + Grype), SARIF/JSON, `:full` image | Done |
+| **V1** | v0.2.x → v0.3.x | IaC (Checkov/KICS) + crosswalk, K8s/hardening (Kubescape/Dockle), XML | Done |
+| **Expansion** | v0.4.x → v0.8.x | +6 engines (Terrascan/tfsec/Regula/Conftest/Polaris/kube-score), **multi-cloud** consensus (AWS/Azure/GCP) and **multi-engine K8s**, Prometheus metrics, supply-chain and security hardening, **opt-in advisory layer (`--advice`)** | **Done (current: v0.8.3)** |
+| **V2** | v1.0.0 | Policy layer over normalized findings (Rego gate), persistent/shareable alias cache, image *profiles* | Planned |
+| **V3** | v1.x | Per-resource identity in MISCONFIG, crosswalk expansion, new engines | Planned |
+| **Long term** | v2.x+ | Separate runtime module (Falco/Tetragon, stream model) | Exploratory |
 
-### Linha do tempo (Mermaid)
+### Timeline (Mermaid)
 
 ```mermaid
 timeline
-    title Evolução do Quorum
-    section MVP (v0.1.x) - concluído
-        SCA consenso       : Trivy + Grype
-        Modelo canônico    : model.Finding, correlationKey vulnId+purl
-        Relatórios         : SARIF (primário) + JSON
-        Distribuição       : imagem :full
-    section V1 (v0.2.x / v0.3.x) - concluído
+    title Quorum evolution
+    section MVP (v0.1.x) - done
+        Consensus SCA      : Trivy + Grype
+        Canonical model    : model.Finding, correlationKey vulnId+purl
+        Reports            : SARIF (primary) + JSON
+        Distribution       : :full image
+    section V1 (v0.2.x / v0.3.x) - done
         IaC                : Checkov + KICS
         Crosswalk          : rule->canonical control (AVD/CIS)
-        K8s e hardening    : Kubescape + Dockle
-        Formato XML        : pipelines legados / JUnit-like
-    section Expansao (v0.4.x - v0.7.x) - concluído
+        K8s and hardening  : Kubescape + Dockle
+        XML format         : legacy pipelines / JUnit-like
+    section Expansion (v0.4.x - v0.8.x) - done
         IaC multi-engine   : Terrascan + tfsec + Regula
-        Policy-as-code     : Conftest (seu Rego de ./policy)
-        K8s multi-engine   : Polaris + kube-score (consenso com Kubescape)
-        Crosswalk multi-cloud : AVD aws/azure/gcp + hub C-#### k8s
-        Observabilidade    : --metrics (Prometheus) + --log-format json
-        Supply chain       : cosign keyless + SLSA + SBOM SPDX atestados
-    section V2 (v1.0.0) - planejado
-        Gate de politica   : Rego sobre findings normalizados
-        Cache de alias     : persistente / compartilhavel
-        Profiles           : presets de scanners + gates
-    section V3 (v1.x) - planejado
-        Identidade MISCONFIG : per-resource (reduzir over-merge)
-        Crosswalk++        : mais controles / catalogos oficiais
-        Novos engines      : conforme demanda
-    section Longo prazo (v2.x+) - exploratorio
-        Runtime module     : Falco / Tetragon (stream model, modulo separado)
+        Policy-as-code     : Conftest (your Rego from ./policy)
+        K8s multi-engine   : Polaris + kube-score (consensus with Kubescape)
+        Crosswalk multi-cloud : AVD aws/azure/gcp + C-#### k8s hub
+        Observability      : --metrics (Prometheus) + --log-format json
+        Supply chain       : cosign keyless + SLSA + SBOM SPDX attested
+        Advisory layer     : --advice (Phases 0-3, opt-in, presentation-only)
+    section V2 (v1.0.0) - planned
+        Policy gate        : Rego over normalized findings
+        Alias cache        : persistent / shareable
+        Profiles           : scanner + gate presets
+    section V3 (v1.x) - planned
+        MISCONFIG identity : per-resource (reduce over-merge)
+        Crosswalk++        : more controls / official catalogs
+        New engines        : on demand
+    section Long term (v2.x+) - exploratory
+        Runtime module     : Falco / Tetragon (stream model, separate module)
 ```
 
-### Gantt indicativo (sequenciamento, não datas firmes)
+### Indicative Gantt (sequencing, not firm dates)
 
 ```mermaid
 gantt
-    title Sequenciamento de fases (indicativo, sem compromisso de datas)
+    title Phase sequencing (indicative, no date commitment)
     dateFormat  YYYY-MM-DD
     axisFormat  %Y-%m
     section MVP
@@ -82,387 +89,474 @@ gantt
     section V1
     IaC Checkov+KICS (v0.2)    :done,    v1a, after mvp, 60d
     K8s/Dockle/XML (v0.3)      :done,    v1b, 2026-01-05, 75d
-    section Expansao
+    section Expansion
     +6 engines (v0.4-v0.7)     :done,    ex1, after v1b, 90d
     Crosswalk multi-cloud+k8s  :done,    ex2, after v1b, 90d
-    Hardening supply chain     :done,    ex3, after v1b, 90d
+    Supply-chain hardening     :done,    ex3, after v1b, 90d
+    Advisory layer (v0.8)      :done,    ex4, after ex1, 45d
     section V2
-    Gate de politica (v1.0)    :         v2,  after ex1, 90d
-    Cache persistente de alias :         v2c, after ex1, 45d
-    Profiles                   :         v2p, after ex1, 45d
+    Policy gate (v1.0)         :         v2,  after ex4, 90d
+    Persistent alias cache     :         v2c, after ex4, 45d
+    Profiles                   :         v2p, after ex4, 45d
     section V3
-    Identidade per-resource    :         v3,  after v2, 90d
-    section Longo prazo
+    Per-resource identity      :         v3,  after v2, 90d
+    section Long term
     Runtime module (Falco)     :         lp,  after v3, 180d
 ```
 
-> As datas no Gantt são **relativas e indicativas** (sequenciamento), não
-> compromissos de calendário. O único *gating* real de release é uma tag SemVer.
+> The dates in the Gantt are **relative and indicative** (sequencing), not
+> calendar commitments. The only real release *gating* is a SemVer tag.
 
 ---
 
-## 2. MVP — SCA por consenso (v0.1.x) · Concluído
+## 2. MVP — Consensus SCA (v0.1.x) · Done
 
-### Objetivos
-- Provar a tese central: correlacionar e pontuar findings sobre os quais
-  múltiplos scanners **concordam**, em vez de produzir N relatórios duplicados.
-- Estabelecer o modelo canônico (`model.Finding`) e o pipeline
-  scan → normalize → correlate → score → report.
+### Objectives
+- Prove the central thesis: correlate and score findings that multiple scanners
+  **agree** on, instead of producing N duplicate reports.
+- Establish the canonical model (`model.Finding`) and the
+  scan → normalize → correlate → score → report pipeline.
 
-### Entregáveis
-- Adapters `trivy` e `grype` implementando a interface `Adapter`
-  (`Name`/`Version`/`Supports`/`Capabilities`/`Run`) — ver
-  [`internal/adapter/trivy.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/trivy.go) e
+### Deliverables
+- `trivy` and `grype` adapters implementing the `Adapter` interface
+  (`Name`/`Version`/`Supports`/`Capabilities`/`Run`) — see
+  [`internal/adapter/trivy.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/trivy.go) and
   [`grype.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/grype.go).
-- `correlationKey` de VULN baseado em `vulnId + purl`; `Fingerprint =
+- VULN `correlationKey` based on `vulnId + purl`; `Fingerprint =
   sha256(correlationKey)`.
-- Relatórios **SARIF** (primário) e **JSON**, com
-  `partialFingerprints["quorum/v1"]` e `properties.detectedBy/detectionCount/confidence`.
-- Imagem Docker `:full` com os scanners empacotados.
-- Comandos `scan <target>` e `list-scanners` (cobra) em
+- **SARIF** (primary) and **JSON** reports, with
+  `partialFingerprints["quorum/v1"]` and `properties.detectedBy/detectionCount/confidence`.
+- `:full` Docker image with the scanners packaged in.
+- `scan <target>` and `list-scanners` commands (cobra) in
   [`cmd/quorum`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum).
 
-### Critérios de saída
-- [x] Dois CVEs equivalentes (CVE x GHSA) para o mesmo pacote/versão fundem em um
-      único finding com `detectionCount = 2`.
-- [x] Saída SARIF válida ingerível pelo GitHub code scanning.
-- [x] Exit codes determinísticos: `0` ok, `1` gate, `2` erro.
-- [x] Contract test por adapter contra fixture real em
+### Exit criteria
+- [x] Two equivalent CVEs (CVE x GHSA) for the same package/version merge into a
+      single finding with `detectionCount = 2`.
+- [x] Valid SARIF output ingestible by GitHub code scanning.
+- [x] Deterministic exit codes: `0` ok, `1` gate, `2` error.
+- [x] Contract test per adapter against a real fixture in
       [`internal/adapter/testdata`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/testdata).
 
 ---
 
-## 3. V1 — IaC, K8s, hardening e formatos (v0.2.x → v0.3.x) · Concluído
+## 3. V1 — IaC, K8s, hardening and formats (v0.2.x → v0.3.x) · Done
 
-Ambas as subfases estão entregues: v0.2 (IaC por consenso) e v0.3 (K8s, hardening
-de imagem e XML). Os componentes existem no código e são cobertos por contract
-tests.
+Both subphases are delivered: v0.2 (consensus IaC) and v0.3 (K8s, image hardening
+and XML). The components exist in the code and are covered by contract tests.
 
-### 3.1 v0.2 — IaC por consenso · Concluído
-**Objetivos:** estender o consenso para *misconfigurations* de IaC, onde
-engines divergem em IDs de regra e identidade de recurso.
+### 3.1 v0.2 — Consensus IaC · Done
+**Objectives:** extend consensus to IaC *misconfigurations*, where engines
+diverge on rule IDs and resource identity.
 
-**Entregáveis:**
-- Adapters `checkov` e `kics` ([`internal/adapter/checkov.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/checkov.go),
+**Deliverables:**
+- `checkov` and `kics` adapters ([`internal/adapter/checkov.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/checkov.go),
   [`kics.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/kics.go)).
-- **Crosswalk** YAML `rule → canonical control` (AVD/CIS) em
-  [`internal/crosswalk`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/crosswalk), bundled em `/opt/quorum/crosswalk`
-  (com fallback automático a partir de `--crosswalk ./crosswalk`).
-- `correlationKey` de MISCONFIG por `basename(file) + resourceType +
-  canonicalControl`, com *fallback* por categoria; regra sem mapeamento fica
-  isolada e marcada `unmapped`.
+- **Crosswalk** YAML `rule → canonical control` (AVD/CIS) in
+  [`internal/crosswalk`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/crosswalk), bundled at `/opt/quorum/crosswalk`
+  (with automatic fallback from `--crosswalk ./crosswalk`).
+- MISCONFIG `correlationKey` by `basename(file) + resourceType +
+  canonicalControl`, with a per-category *fallback*; an unmapped rule stays
+  isolated and marked `unmapped`.
 
-**Critérios de saída:**
-- [x] Misconfig de S3/IAM detectado por Checkov **e** Trivy funde via
-      `canonicalControl` comum.
-- [x] Regra não mapeada permanece isolada (nunca "adivinhada").
-- [x] Supressões via baseline `.quorumignore` sempre logadas.
+**Exit criteria:**
+- [x] An S3/IAM misconfig detected by Checkov **and** Trivy merges via a common
+      `canonicalControl`.
+- [x] An unmapped rule stays isolated (never "guessed").
+- [x] Suppressions via the `.quorumignore` baseline are always logged.
 
-### 3.2 v0.3 — K8s, hardening de imagem e XML · Concluído
-**Objetivos:** cobrir postura Kubernetes e hardening de imagem; adicionar saída
-XML para pipelines legados/JUnit-like.
+### 3.2 v0.3 — K8s, image hardening and XML · Done
+**Objectives:** cover Kubernetes posture and image hardening; add XML output for
+legacy/JUnit-like pipelines.
 
-**Entregáveis (estado no código):**
-- Adapter `kubescape` (K8S_POSTURE) — [`internal/adapter/kubescape.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/kubescape.go). ✅ presente
-- Adapter `dockle` (IMG_HARDENING, controles CIS-DI) — [`internal/adapter/dockle.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/dockle.go). ✅ presente
-- Saída **XML** (mesma estrutura do JSON serializada) — [`internal/report`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report). ✅ presente
-- **Polaris** foi entregue na fase de **Expansão** (v0.4+) como adapter completo
-  ([`internal/adapter/polaris.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/polaris.go)); deixou de ser um item
-  deferido do roadmap original. Ver §4.
+**Deliverables (state in code):**
+- `kubescape` adapter (K8S_POSTURE) — [`internal/adapter/kubescape.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/kubescape.go). ✅ present
+- `dockle` adapter (IMG_HARDENING, CIS-DI controls) — [`internal/adapter/dockle.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/dockle.go). ✅ present
+- **XML** output (same structure as JSON serialized) — [`internal/report`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report). ✅ present
+- **Polaris** was delivered in the **Expansion** phase (v0.4+) as a full adapter
+  ([`internal/adapter/polaris.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/polaris.go)); it is no longer a deferred item
+  from the original roadmap. See §4.
 
-**Critérios de saída:**
-- [x] `kubescape` e `dockle` registrados em `list-scanners` e cobertos por
+**Exit criteria:**
+- [x] `kubescape` and `dockle` registered in `list-scanners` and covered by
       contract tests.
-- [x] `--format xml` produz documento bem-formado equivalente ao JSON.
-- [x] Polaris entregue (na Expansão) com adapter e contract test — não mais
-      deferido.
-- [x] Probe de versão (`Options.ProbeTime`, 60s) distingue
-      timeout/killed(OOM)/não-instalado; status por scanner
-      (`ran`/`skipped`/`unavailable`/`error`/`timeout`) sempre presente no relatório.
+- [x] `--format xml` produces a well-formed document equivalent to the JSON.
+- [x] Polaris delivered (in Expansion) with an adapter and contract test — no
+      longer deferred.
+- [x] Version probe (`Options.ProbeTime`, 60s) distinguishes
+      timeout/killed(OOM)/not-installed; per-scanner status
+      (`ran`/`skipped`/`unavailable`/`error`/`timeout`) is always present in the report.
 
 ---
 
-## 4. Expansão — Engines, consenso multi-cloud/K8s e endurecimento (v0.4.x → v0.7.x) · Concluído
+## 4. Expansion — Engines, multi-cloud/K8s consensus and hardening (v0.4.x → v0.8.x) · Done
 
-Fase não prevista com esse rótulo no roadmap original do README, mas que
-corresponde ao trabalho realmente entregue entre a v0.3 e a **v0.7.4**. Vários
-itens originalmente projetados para V2/V3 foram **antecipados** aqui. O pool de
-scanners passou de 6 para **12** e o consenso deixou de ser exclusivo de SCA:
-passou a valer para MISCONFIG/IaC (multi-cloud) e postura Kubernetes (multi-engine).
+A phase not foreseen under this label in the original README roadmap, but which
+corresponds to the work actually delivered between v0.3 and **v0.8.3**. Several
+items originally planned for V2/V3 were **brought forward** here. The scanner pool
+grew from 6 to **12** and consensus stopped being exclusive to SCA: it now applies
+to MISCONFIG/IaC (multi-cloud) and Kubernetes posture (multi-engine). This phase
+also introduced the **opt-in advisory layer** (§4.5).
 
-### 4.1 Expansão de engines (6 → 12)
-**Entregáveis (adapters em [`internal/adapter`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter)):**
+### 4.1 Engine expansion (6 → 12)
+**Deliverables (adapters in [`internal/adapter`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter)):**
 
-| Adapter | Família (consenso) | Tipo | Observação |
+| Adapter | Family (consensus) | Type | Note |
 |---------|--------------------|------|------------|
-| `terrascan` | `iac` | MISCONFIG | políticas Tenable IaC (baked para offline) |
-| `tfsec` | `iac` | MISCONFIG | emite IDs **AVD nativos** → auto-correlaciona com Trivy; deprecado upstream |
-| `regula` | `iac` | MISCONFIG | regras IaC baseadas em OPA (Fugue) |
-| `conftest` | `policy` | MISCONFIG | **policy-as-code**: roda o **seu** Rego de `./policy` (sem regras embutidas) |
-| `polaris` | `k8s` | K8S_POSTURE | best-practices Fairwinds |
-| `kube-score` | `k8s` | K8S_POSTURE | análise estática de manifests |
+| `terrascan` | `iac` | MISCONFIG | Tenable IaC policies (baked for offline) |
+| `tfsec` | `iac` | MISCONFIG | emits **native AVD** IDs → auto-correlates with Trivy; deprecated upstream |
+| `regula` | `iac` | MISCONFIG | OPA-based IaC rules (Fugue) |
+| `conftest` | `policy` | MISCONFIG | **policy-as-code**: runs **your** Rego from `./policy` (no built-in rules) |
+| `polaris` | `k8s` | K8S_POSTURE | Fairwinds best-practices |
+| `kube-score` | `k8s` | K8S_POSTURE | static manifest analysis |
 
-- As famílias de engine estão em
+- The engine families live in
   [`internal/consensus/consensus.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/consensus/consensus.go)
   (`iac`, `policy`, `k8s`, `hardening`).
-- `conftest` **não tem regras próprias**: avalia o Rego do operador (padrão
-  `./policy`, ou `QUORUM_CONFTEST_ARGS="--policy <dir>"`). Sem políticas, é
-  reportado como `error` — policy-as-code é *opt-in* por design
+- `conftest` **has no rules of its own**: it evaluates the operator's Rego
+  (default `./policy`, or `QUORUM_CONFTEST_ARGS="--policy <dir>"`). Without
+  policies it is reported as `error` — policy-as-code is *opt-in* by design
   ([`internal/adapter/conftest.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/conftest.go)).
 
-### 4.2 Consenso multi-cloud e K8s multi-engine (crosswalk derivado)
-Todos os mapeamentos foram **derivados de output real** dos scanners (mantendo
-`false split > false merge`), sob [`crosswalk/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk).
+### 4.2 Multi-cloud and multi-engine K8s consensus (derived crosswalk)
+All mappings were **derived from real scanner output** (keeping
+`false split > false merge`), under [`crosswalk/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk).
 
-- **IaC (hub AVD):** [`crosswalk/aws.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/aws.yaml),
+- **IaC (AVD hub):** [`crosswalk/aws.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/aws.yaml),
   [`azure.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/azure.yaml),
-  [`gcp.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/gcp.yaml). Cobre
-  S3/IAM/EBS/SG/RDS/KMS/CloudTrail/VPC-flow-logs (AWS), Azure Storage/Key Vault e
-  GCP bucket/firewall/SQL, correlacionando trivy/checkov/kics/terrascan/regula.
-  `tfsec` auto-correlaciona com `trivy` por emitir AVD nativo.
-- **K8s (hub C-#### do Kubescape):** [`crosswalk/k8s.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/k8s.yaml)
-  (`schemaVersion: 1`), correlacionando **kubescape ↔ polaris ↔ kube-score** em
-  privilege-escalation, privileged, non-root, limites de cpu/mem, probes,
+  [`gcp.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/gcp.yaml). Covers
+  S3/IAM/EBS/SG/RDS/KMS/CloudTrail/VPC-flow-logs (AWS), Azure Storage/Key Vault and
+  GCP bucket/firewall/SQL, correlating trivy/checkov/kics/terrascan/regula.
+  `tfsec` auto-correlates with `trivy` by emitting native AVD.
+- **K8s (Kubescape C-#### hub):** [`crosswalk/k8s.yaml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/crosswalk/k8s.yaml)
+  (`schemaVersion: 1`), correlating **kubescape ↔ polaris ↔ kube-score** on
+  privilege-escalation, privileged, non-root, cpu/mem limits, probes,
   read-only-fs, linux-hardening, automount-SA, network-policy, host-network,
-  host-PID/IPC, capabilities e secrets.
-- **RBAC** segue *single-engine*: o RBAC do kubescape exige contexto de cluster,
-  então não há par para consenso — documentado, não deferido silenciosamente.
+  host-PID/IPC, capabilities and secrets.
+- **RBAC** stays *single-engine*: kubescape's RBAC requires cluster context, so
+  there is no peer for consensus — documented, not silently deferred.
 
-### 4.3 Observabilidade e caps operacionais
-- Nova flag `--metrics <arquivo>`: emite métricas em **formato texto Prometheus**
+### 4.3 Observability and operational caps
+- New `--metrics <file>` flag: emits metrics in **Prometheus text format**
   (textfile) — [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go).
-- Nova flag `--log-format text|json`: logs de progresso em stderr (json = um
-  objeto por linha).
-- Passthrough por scanner via `QUORUM_<SCANNER>_ARGS` (ex.:
-  `QUORUM_CHECKOV_ARGS="--bc-api-key …"` destrava políticas Prisma/Bridgecrew
-  através do Checkov OSS empacotado).
-- Caps contra DoS/OOM: `QUORUM_MAX_OUTPUT_BYTES` (default 512 MiB) e
+- New `--log-format text|json` flag: progress logs to stderr (json = one object
+  per line).
+- Per-scanner passthrough via `QUORUM_<SCANNER>_ARGS` (e.g.
+  `QUORUM_CHECKOV_ARGS="--bc-api-key …"` unlocks Prisma/Bridgecrew policies
+  through the bundled Checkov OSS).
+- DoS/OOM caps: `QUORUM_MAX_OUTPUT_BYTES` (default 512 MiB) and
   `QUORUM_MAX_TARGET_BYTES` (default 20 GiB).
 
-### 4.4 Endurecimento de supply chain e segurança
+### 4.4 Supply-chain and security hardening
 - **Supply chain** (`release.yml`, `Dockerfile.full`, `.goreleaser.yaml`):
-  atestação **SLSA build-provenance** e **SBOM SPDX atestada**
-  (`actions/attest-sbom`) para imagem e por-binário (GoReleaser/syft), além do
-  `sbom: true` do BuildKit; **cosign keyless** com retry; bases pinadas por
-  `sha256`; kubescape/tfsec/terrascan/regula/conftest verificados por checksum;
-  DB do grype pré-cacheado com `GRYPE_DB_VALIDATE_AGE=false` (não expira);
-  `THIRD_PARTY_NOTICES.md`.
+  **SLSA build-provenance** attestation and **attested SBOM SPDX**
+  (`actions/attest-sbom`) for the image and per-binary (GoReleaser/syft), plus
+  BuildKit's `sbom: true`; **cosign keyless** with retry; bases pinned by
+  `sha256`; kubescape/tfsec/terrascan/regula/conftest verified by checksum;
+  grype DB pre-cached with `GRYPE_DB_VALIDATE_AGE=false` (never expires);
+  `THIRD_PARTY_NOTICES.md`. The **knowledge pack + crosswalk** now also carry a
+  SLSA build-provenance attestation per release (`release.yml` `knowledge` job;
+  verify with `gh attestation verify knowledge/owasp/corpus.yaml`).
 - **GitHub Action** ([`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml), composite):
-  cosign-verifica a imagem; **auto-monta `/var/run/docker.sock`** em `type: image`
-  (evita falso-zero em scan de imagem local); inputs de `scanner-args` e
-  `docker-socket`; a tag móvel `v0` é avançada automaticamente por
-  [`tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml) a cada release SemVer.
-- **Hardening de segurança (lacunas fechadas):** `--output` com `filepath.Clean`
-  e permissão `0600`; `id` da OSV validado e `url.PathEscape`; `target` iniciando
-  com `-` recusado (argument injection); cache `aliases.json` em `0600` com
-  `schemaVersion`; redação de segredos (o `Match` do trivy é redigido); DB do
-  grype não expira. Cobertura de testes reportada no CI. Docs publicados no
-  **GitHub Pages** (MkDocs Material).
+  cosign-verifies the image; **auto-mounts `/var/run/docker.sock`** on
+  `type: image` (avoids a false-zero on local image scans); `scanner-args` and
+  `docker-socket` inputs; the moving `v0` tag is advanced automatically by
+  [`tag-major.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/tag-major.yml) on every SemVer release. It now also
+  exposes all **advisory inputs** (`advice`, `advice-provider`,
+  `advice-endpoint`, `advice-model`, `advice-embed-model`, `advice-max`,
+  `advice-cache`, `advice-allow-egress`, `advice-api-key`, `fix`), auto-adds
+  `host-gateway` for `local`, and forwards the API key via env for `remote`.
+- **Security hardening (closed gaps):** `--output` with `filepath.Clean` and
+  `0600` permission; OSV `id` validated and `url.PathEscape`d; a `target`
+  starting with `-` refused (argument injection); `aliases.json` cache in `0600`
+  with a `schemaVersion`; secret redaction (trivy's `Match` is redacted); grype
+  DB never expires. Test coverage reported in CI. Docs published to **GitHub
+  Pages** (MkDocs Material).
 
-**Critérios de saída (verificados):**
-- [x] `list-scanners` registra os 12 adapters; cada um coberto por contract test.
-- [x] Misconfig de mesma classe fundindo entre trivy/checkov/kics/terrascan/regula
-      via `canonicalControl` (aws/azure/gcp).
-- [x] Postura K8s fundindo entre kubescape/polaris/kube-score via hub `C-####`.
-- [x] `--metrics` grava textfile Prometheus; `--log-format json` emite um objeto
-      por linha.
-- [x] Imagem e binários com SLSA + SBOM SPDX atestados; cosign keyless verificável.
-- [x] Regras/targets maliciosos (argument injection) recusados; segredos redigidos.
+### 4.5 Advisory layer (opt-in AI) — Phases 0-3 · Delivered (v0.8.x)
+The advisory layer is the delta from v0.7.4 to **v0.8.3**. It is **opt-in via
+`--advice`**, **presentation-only**, and **never** touches `correlationKey`,
+`fingerprint`, `confidence`, aggregated severity or the `--fail-on` gate — without
+`--advice` the output is **byte-identical**. This supersedes the earlier "no AI
+until v1" note: the deterministic **core still has no AI**; the AI parts are
+**strictly opt-in and off by default**. Every AI attachment is labeled
+`"AI-generated, advisory only"`. Full design and guardrails in
+[21-proposta-ia](21-proposta-ia.md); honest as-is framing in [13-ia](13-ia.md).
 
----
+**Phase 0 (deterministic, no model).** Curated remediation templates + OWASP
+references matched by `canonicalControl`/`ruleId`/`category`/`type`. Package
+`internal/enrich`; data in `knowledge/*.yaml` (aws/azure/gcp/k8s/image/categories).
 
-## 5. V2 — Gate de política, cache persistente e profiles (v1.0.0) · Planejado
+**Phase 2 (RAG-as-artifact, deterministic).** Retrieval from a **versioned,
+digest-pinned** OWASP corpus (`knowledge/owasp/corpus.yaml`, package
+`internal/rag`). **Lexical** retrieval by default (no model); **semantic**
+(embeddings) once the corpus is embedded via `quorum advise-index` — `scan`
+auto-picks semantic when the corpus carries vectors. This is retrieval over an
+immutable artifact, not LLM inference.
 
-### Objetivos
-Levar o Quorum de "consenso + relatório" para "consenso + política **sobre os
-findings normalizados**", mantendo o modelo CLI/Docker. Reduzir custo de rede do
-alias e simplificar a configuração recorrente em CI.
+**Phase 1 (opt-in local LLM).** `--advice-provider=local` queries an on-host
+OpenAI-compatible endpoint (e.g. Ollama) for a natural-language recommendation,
+and `--fix=suggest` proposes a patch that must pass a **verify-the-fix** re-scan
+(applied to a temp copy, re-scanned with the same scanner, kept only if the
+finding is gone and the file still parses; **never auto-applied**). Reproducible
+via `temperature=0` + an on-disk cache keyed by `fingerprint+provider+model`.
+Graceful degradation: if the model is unreachable the report ships without AI
+advice and the scan never fails. Package `internal/advisor`.
 
-> **Nota (o que já existe vs. o que falta):** o adapter `conftest` já entrega
-> *policy-as-code como scanner* — ele roda o seu Rego contra os **arquivos**
-> (IaC/manifests) e produz findings MISCONFIG. O que a V2 propõe é
-> **diferente e complementar**: um **gate Rego sobre os findings já normalizados
-> e correlacionados** do Quorum (ex.: "bloquear qualquer VULN ≥ HIGH sem baseline
-> aprovada", "exigir `confidence ≥ 0.8` para auto-aprovar exceção"). Esse gate
-> ainda **não existe**.
+**Phase 3 (opt-in remote provider).** `--advice-provider=remote` calls an
+external API (auth via `QUORUM_ADVICE_API_KEY`). Data leaves the host, so it is
+gated on explicit consent (`--advice-allow-egress`), **blocked by `--offline`**,
+and **refuses `--fix`** (that would upload source). Only the normalized finding
+is sent — **never source code**.
 
-### Entregáveis propostos
-1. **Gate de política sobre findings normalizados (OPA/Conftest embutido).**
-   - Avaliar o modelo canônico do Quorum contra políticas Rego declarativas,
-     como *gate* adicional complementar a `--fail-on`/`--min-severity`; resultado
-     refletido no exit code (`1` = gate de política disparou).
-   - Empacotado de forma que rode offline (sem servidor OPA externo).
-2. **Cache persistente de alias.**
-   - Hoje os aliases vão para `~/.cache/quorum/aliases.json` (local, `0600`, com
-     `schemaVersion`). Proposta: formato compartilhável entre runs/CI (artefato
-     cacheável), com TTL e invalidação; mantém degradação graciosa e respeito a
-     `--offline`.
-3. **Profiles de imagem/scan.**
-   - Presets nomeados (ex.: `sca-fast`, `iac-strict`, `k8s-posture`) combinando
-     `--scanners`, `--min-severity`, `--fail-on`, política e crosswalk, para
-     evitar linhas de comando longas e divergência entre pipelines.
+**New CLI surface.** Flags `--advice`, `--advice-provider` (none|local|remote),
+`--advice-endpoint`, `--advice-model`, `--advice-embed-model`, `--advice-cache`,
+`--advice-max`, `--advice-allow-egress`, `--fix` (off|suggest); new subcommand
+`quorum advise-index` (embeds the OWASP corpus, preserving the digest pin). New
+`MergedFinding` fields `Remediation`, `References`, `Advice` (types
+`model.Remediation`/`DocRef`/`Advice`/`Fix`).
 
-### Critérios de saída
-- [ ] Política Rego de exemplo (sobre findings normalizados) roda offline e altera
-      o exit code de forma determinística.
-- [ ] Cache de alias persistido e reusado entre dois runs reduz chamadas OSV
-      observáveis (mensurável nos logs).
-- [ ] Pelo menos 3 *profiles* documentados, cada um reproduzível por uma flag.
-- [ ] Sem regressão de contrato: todos os contract tests verdes.
-- [ ] Documentação de cada recurso novo com exemplo executável em CI.
+**New metrics (only under `--advice`).** `quorum_advice_enriched{kind=remediation|references|recommendation}`,
+`quorum_advice_provider{provider}`, `quorum_advice_fix{stage=proposed|verified}`
+(verified/proposed = the verify-the-fix rate).
 
-> **Nota de escopo (V2):** OPA/Conftest aqui é uma **biblioteca/binário avaliado
-> localmente** dentro do pipeline CLI — **não** introduz API REST, daemon nem
-> servidor de políticas. Se uma "Proposta futura" exigir servidor, ela cai em
-> *Fora de escopo* abaixo.
+**New evals.** `internal/evals` harness measures deterministic remediation
+coverage, OWASP reference relevance and the verify-the-fix rate (runs in CI, no
+heavy model).
 
----
+**Exit criteria (verified):**
+- [x] Without `--advice`, SARIF/JSON/XML output is **byte-identical** to a build
+      with no advisory layer.
+- [x] `--advice` (Phase 0/2) attaches deterministic remediation templates and
+      digest-pinned OWASP references, offline, no model.
+- [x] `--advice-provider=local --fix=suggest` only surfaces a patch that survives
+      the verify-the-fix re-scan; it is never auto-applied.
+- [x] `--advice-provider=remote` is blocked by `--offline`, refuses `--fix`, and
+      requires `--advice-allow-egress`; only the normalized finding is sent.
+- [x] Advisory metrics emitted only under `--advice`; evals run in CI.
+- [x] Knowledge pack + crosswalk carry a SLSA attestation verifiable with
+      `gh attestation verify`.
 
-## 6. V3 — Identidade per-resource, crosswalk++ e novos engines (v1.x) · Planejado
-
-### Objetivos
-Atacar a principal limitação conhecida de correlação MISCONFIG e ampliar
-cobertura de controles e engines.
-
-### Entregáveis propostos
-1. **Identidade per-resource em MISCONFIG.**
-   - Limitação atual (ver [README §Known limitations](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md#known-limitations)):
-     dois recursos *distintos* do *mesmo tipo* com o *mesmo* controle no *mesmo*
-     arquivo podem **over-merge**. Proposta: identidade de recurso normalizada
-     (ex.: endereço Terraform `aws_s3_bucket.data`) para correlacionar com
-     precisão sem violar `false split > false merge`.
-2. **Ampliação do crosswalk.**
-   - Mais controles/clouds além do já coberto (S3/IAM/EBS/SG/RDS/KMS/CloudTrail/
-     VPC-flow-logs, Azure Storage/Key Vault, GCP bucket/firewall/SQL); validação
-     contra catálogos oficiais AVD/CIS; possível ferramenta de lint do crosswalk.
-3. **Novos engines.**
-   - Avaliação de outros engines OSS conforme demanda (ex.: Docker Scout, Clair,
-     OpenSCAP — hoje **deferidos** no README por peso de arquitetura/login),
-     sempre via interface `Adapter` + contract test.
-
-### Critérios de saída
-- [ ] Caso de teste com dois recursos do mesmo tipo/controle/arquivo deixa de
-      over-merge e produz dois findings corretos.
-- [ ] Crosswalk lintado contra catálogos oficiais; cobertura documentada.
-- [ ] Cada novo engine registrado em `list-scanners` com contract test contra
-      fixture real e mapeado na família de engines correta.
+**Exit criteria (Expansion, verified):**
+- [x] `list-scanners` registers the 12 adapters; each covered by a contract test.
+- [x] Same-class misconfig merging across trivy/checkov/kics/terrascan/regula via
+      `canonicalControl` (aws/azure/gcp).
+- [x] K8s posture merging across kubescape/polaris/kube-score via the `C-####` hub.
+- [x] `--metrics` writes a Prometheus textfile; `--log-format json` emits one
+      object per line.
+- [x] Image and binaries with SLSA + SBOM SPDX attested; cosign keyless verifiable.
+- [x] Malicious rules/targets (argument injection) refused; secrets redacted.
 
 ---
 
-## 7. Longo prazo — Módulo de runtime (v2.x+) · Exploratório
+## 5. V2 — Policy gate, persistent cache and profiles (v1.0.0) · Planned
 
-### Objetivos
-Estender a tese de consenso para **sinais de runtime**, sem comprometer a
-natureza CLI/batch do Quorum atual.
+### Objectives
+Take Quorum from "consensus + report" to "consensus + policy **over the
+normalized findings**", keeping the CLI/Docker model. Reduce the network cost of
+aliasing and simplify recurring CI configuration.
 
-### Entregáveis propostos
-- **Módulo de runtime separado** consumindo streams de Falco/Tetragon
-  (modelo de eventos de execução), entregue como **componente distinto** do
-  orquestrador de scan estático — para não transformar o Quorum em um daemon
-  de propósito geral.
+> **Note (what already exists vs. what is missing):** the `conftest` adapter
+> already delivers *policy-as-code as a scanner* — it runs your Rego against the
+> **files** (IaC/manifests) and produces MISCONFIG findings. What V2 proposes is
+> **different and complementary**: a **Rego gate over Quorum's already normalized
+> and correlated findings** (e.g. "block any VULN ≥ HIGH without an approved
+> baseline", "require `confidence ≥ 0.8` to auto-approve an exception"). That gate
+> does **not yet exist**.
 
-### Critérios de saída
-- [ ] Modelo de stream especificado e isolado do `model.Finding` estático
-      (ou explicitamente versionado/separado).
-- [ ] Prova de conceito que correlaciona um achado estático com um evento de
-      runtime sem acoplar o caminho de scan existente.
+### Proposed deliverables
+1. **Policy gate over normalized findings (embedded OPA/Conftest).**
+   - Evaluate Quorum's canonical model against declarative Rego policies, as an
+     additional *gate* complementary to `--fail-on`/`--min-severity`; result
+     reflected in the exit code (`1` = policy gate tripped).
+   - Packaged so it runs offline (no external OPA server).
+2. **Persistent alias cache.**
+   - Today aliases go to `~/.cache/quorum/aliases.json` (local, `0600`, with a
+     `schemaVersion`). Proposal: a format shareable across runs/CI (cacheable
+     artifact), with TTL and invalidation; keeps graceful degradation and respect
+     for `--offline`.
+3. **Image/scan profiles.**
+   - Named presets (e.g. `sca-fast`, `iac-strict`, `k8s-posture`) combining
+     `--scanners`, `--min-severity`, `--fail-on`, policy and crosswalk, to avoid
+     long command lines and divergence between pipelines.
 
-> Esta fase é **exploratória**: sujeita a redefinição/cancelamento. Não há
-> compromisso de entrega.
+### Exit criteria
+- [ ] An example Rego policy (over normalized findings) runs offline and changes
+      the exit code deterministically.
+- [ ] A persisted, reused alias cache across two runs reduces observable OSV calls
+      (measurable in the logs).
+- [ ] At least 3 documented *profiles*, each reproducible with a flag.
+- [ ] No contract regression: all contract tests green.
+- [ ] Documentation of each new feature with a runnable example in CI.
+
+> **Scope note (V2):** OPA/Conftest here is a **library/binary evaluated locally**
+> inside the CLI pipeline — it does **not** introduce a REST API, daemon, or policy
+> server. If a "future proposal" required a server, it falls under *Out of scope*
+> below.
 
 ---
 
-## 8. Fora de escopo (N/A) — e por quê
+## 6. V3 — Per-resource identity, crosswalk++ and new engines (v1.x) · Planned
 
-Itens frequentemente esperados em roadmaps de produtos de segurança que o Quorum
-**não** persegue, por decisão de arquitetura:
+### Objectives
+Attack the main known limitation of MISCONFIG correlation and broaden control and
+engine coverage.
 
-| Item | Status | Justificativa |
+### Proposed deliverables
+1. **Per-resource identity in MISCONFIG.**
+   - Current limitation (see [README §Known limitations](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md#known-limitations)):
+     two *distinct* resources of the *same type* with the *same* control in the
+     *same* file can **over-merge**. Proposal: a normalized resource identity
+     (e.g. the Terraform address `aws_s3_bucket.data`) to correlate precisely
+     without violating `false split > false merge`.
+2. **Crosswalk expansion.**
+   - More controls/clouds beyond what is already covered (S3/IAM/EBS/SG/RDS/KMS/
+     CloudTrail/VPC-flow-logs, Azure Storage/Key Vault, GCP bucket/firewall/SQL);
+     validation against official AVD/CIS catalogs; a possible crosswalk lint tool.
+3. **New engines.**
+   - Evaluation of other OSS engines on demand (e.g. Docker Scout, Clair,
+     OpenSCAP — today **deferred** in the README due to architecture/login
+     weight), always via the `Adapter` interface + a contract test.
+
+### Exit criteria
+- [ ] A test case with two resources of the same type/control/file stops
+      over-merging and produces two correct findings.
+- [ ] Crosswalk linted against official catalogs; coverage documented.
+- [ ] Each new engine registered in `list-scanners` with a contract test against a
+      real fixture and mapped to the correct engine family.
+
+---
+
+## 7. Long term — Runtime module (v2.x+) · Exploratory
+
+### Objectives
+Extend the consensus thesis to **runtime signals**, without compromising the
+CLI/batch nature of today's Quorum.
+
+### Proposed deliverables
+- **Separate runtime module** consuming Falco/Tetragon streams (execution-event
+  model), delivered as a **distinct component** from the static-scan orchestrator
+  — so as not to turn Quorum into a general-purpose daemon.
+
+### Exit criteria
+- [ ] Stream model specified and isolated from the static `model.Finding`
+      (or explicitly versioned/separate).
+- [ ] Proof of concept correlating a static finding with a runtime event without
+      coupling the existing scan path.
+
+> This phase is **exploratory**: subject to redefinition/cancellation. There is no
+> delivery commitment.
+
+---
+
+## 8. Out of scope (N/A) — and why
+
+Items frequently expected in security-product roadmaps that Quorum does **not**
+pursue, by architectural decision:
+
+| Item | Status | Rationale |
 |------|--------|---------------|
-| Frontend web / dashboard | **N/A** | Quorum é CLI/Docker; relatórios (SARIF/JSON/XML) são consumidos por ferramentas existentes (GitHub code scanning, DefectDojo). |
-| Banco de dados relacional | **N/A** | Estado é efêmero por run; persistência limita-se a cache de alias em arquivo. |
-| API REST / daemon de runtime do scanner | **N/A** | Modelo é batch em CI/CD com gate por exit code; um servidor mudaria o modelo de confiança. |
-| Autenticação / contas de usuário | **N/A** | Sem multi-tenant; identidade é a do pipeline. Verificação de cadeia usa OIDC/cosign, não login. |
-| IA / LLM para triagem | **N/A** | Consenso é determinístico e auditável; LLM introduziria não-determinismo no `correlationKey`/`confidence`. |
-| Plataforma SaaS/cloud gerenciada | **N/A** | Distribuição é imagem Docker + binário nativo; o consumidor opera o pipeline. |
+| Web frontend / dashboard | **N/A** | Quorum is CLI/Docker; reports (SARIF/JSON/XML) are consumed by existing tools (GitHub code scanning, DefectDojo). |
+| Relational database | **N/A** | State is ephemeral per run; persistence is limited to a file-based alias cache. |
+| REST API / scanner runtime daemon | **N/A** | The model is batch in CI/CD with a gate via exit code; a server would change the trust model. |
+| Authentication / user accounts | **N/A** | No multi-tenant; identity is the pipeline's. Chain verification uses OIDC/cosign, not login. |
+| AI/LLM in the deterministic core | **N/A** | Consensus is deterministic and auditable; an LLM would introduce non-determinism into `correlationKey`/`confidence`. The **opt-in advisory layer** (`--advice`, §4.5) is **presentation-only** and never touches the core — it is not core AI. |
+| Managed SaaS/cloud platform | **N/A** | Distribution is a Docker image + native binary; the consumer operates the pipeline. |
 
-> **Proposta futura (claramente separada):** se houver demanda, um *runtime
-> module* (Longo prazo) e/ou integrações de exportação (ex.: webhook para
-> sistemas de tracking) poderiam ser estudados como **componentes opcionais e
-> separados**, sem reverter a decisão de não ter daemon/SaaS no núcleo. A
-> telemetria já existente (`--metrics`, formato texto Prometheus) é **arquivo
-> textfile**, não um servidor — coerente com o modelo batch.
+> **Future proposal (clearly separate):** if there is demand, a *runtime module*
+> (Long term) and/or export integrations (e.g. a webhook to tracking systems)
+> could be studied as **optional, separate components**, without reverting the
+> decision to have no daemon/SaaS in the core. The existing telemetry
+> (`--metrics`, Prometheus text format) is a **textfile**, not a server —
+> consistent with the batch model. The advisory layer likewise stays opt-in and
+> local-first, and can be removed without changing a single byte of the core.
 
 ---
 
-## 9. Como uma fase "fecha" (definição de pronto)
+## 9. How a phase "closes" (definition of done)
 
-Independentemente da fase, um item só é considerado entregue quando:
+Regardless of the phase, an item is only considered delivered when:
 
-- [ ] Código segue a interface `Adapter` (quando aplicável) e o modelo canônico.
-- [ ] Há **contract test** contra fixture real do output da ferramenta
+- [ ] The code follows the `Adapter` interface (where applicable) and the
+      canonical model.
+- [ ] There is a **contract test** against a real fixture of the tool's output
       ([`internal/adapter/testdata`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/testdata)).
-- [ ] `make test`, `make vet`, `make build` verdes; CI
-      ([`ci.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/ci.yml), com cobertura de testes) e e2e
-      ([`e2e.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/e2e.yml)) passam.
-- [ ] Invariante **false split > false merge** preservado (sem fusões
-      especulativas; `unmapped` quando não houver mapeamento).
-- [ ] Status por scanner e supressões de baseline permanecem explícitos
+- [ ] `make test`, `make vet`, `make build` green; CI
+      ([`ci.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/ci.yml), with test coverage) and e2e
+      ([`e2e.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/.github/workflows/e2e.yml)) pass.
+- [ ] The **false split > false merge** invariant is preserved (no speculative
+      merges; `unmapped` when there is no mapping).
+- [ ] Per-scanner status and baseline suppressions stay explicit
       ("0 findings is not proof of safety").
-- [ ] Documentação atualizada (publicada no GitHub Pages) e, quando aplicável,
-      exemplo de CI em
+- [ ] For advisory-layer items: without `--advice` the output is
+      **byte-identical**; AI attachments are labeled `"AI-generated, advisory
+      only"`; `evals` in [`internal/evals`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/evals) stay green in CI.
+- [ ] Documentation updated (published to GitHub Pages) and, where applicable, a
+      CI example in
       [`examples/ci/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/examples/ci).
-- [ ] Release apenas por tag SemVer `v[0-9]+.[0-9]+.[0-9]+`, com imagens/binários
-      assinados (cosign keyless) e atestações **SLSA build-provenance + SBOM SPDX**
-      verificadas.
+- [ ] Release only by a SemVer tag `v[0-9]+.[0-9]+.[0-9]+`, with signed
+      images/binaries (cosign keyless) and **SLSA build-provenance + SBOM SPDX**
+      attestations verified (including the knowledge pack + crosswalk).
 
 ---
 
-## 10. Rastreabilidade README ↔ fases
+## 10. README ↔ phase traceability
 
-Mapeamento direto da tabela do [README §Roadmap](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md#roadmap) para as
-fases deste documento:
+Direct mapping from the [README §Roadmap](https://github.com/Martinez1991/quorum-sec-scan/blob/main/README.md#roadmap) table to this
+document's phases:
 
-| Linha do README | Fase aqui | Observação de fidelidade |
+| README line | Phase here | Fidelity note |
 |-----------------|-----------|--------------------------|
-| MVP — Trivy + Grype, `vulnId+purl`, SARIF+JSON, `:full` | **MVP** | Igual. |
-| v0.2 — Checkov + KICS, crosswalk, category fallback | **V1 / v0.2** | Concluído. |
-| v0.3 — Kubescape + Polaris, Dockle, XML | **V1 / v0.3 + Expansão** | Kubescape/Dockle/XML na v0.3; **Polaris entregue na Expansão** (adapter presente). |
-| Scanner evaluation — Polaris, kube-score, Terrascan, tfsec, Conftest, Regula | **Expansão** | Todos **Added** (adapters presentes); consenso multi-cloud/k8s. |
-| v1.0 — OPA/Conftest, cache persistente de alias, profiles | **V2** | Conftest-como-scanner já existe; **gate Rego sobre findings normalizados** ainda planejado. |
-| future — runtime Falco/Tetragon | **Longo prazo** | Exploratório, módulo separado. |
+| MVP — Trivy + Grype, `vulnId+purl`, SARIF+JSON, `:full` | **MVP** | Same. |
+| v0.2 — Checkov + KICS, crosswalk, category fallback | **V1 / v0.2** | Done. |
+| v0.3 — Kubescape + Polaris, Dockle, XML | **V1 / v0.3 + Expansion** | Kubescape/Dockle/XML in v0.3; **Polaris delivered in Expansion** (adapter present). |
+| Scanner evaluation — Polaris, kube-score, Terrascan, tfsec, Conftest, Regula | **Expansion** | All **Added** (adapters present); multi-cloud/k8s consensus. |
+| AI recommendations / OWASP RAG / auto-remediation | **Expansion (v0.8.x)** | **Delivered** as the opt-in advisory layer (`--advice`, Phases 0-3); core stays AI-free. |
+| v1.0 — OPA/Conftest, persistent alias cache, profiles | **V2** | Conftest-as-scanner already exists; **Rego gate over normalized findings** still planned. |
+| future — Falco/Tetragon runtime | **Long term** | Exploratory, separate module. |
 
 ---
 
-## Premissas
+## Assumptions
 
-- **Versão de referência:** o estado atual é **v0.7.4** (revisão 2026-07-04). O
-  número vem do enunciado/README; o literal em
-  [`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go) é
-  `version = "0.1.0"`, um **default de build sobrescrito no release** via
-  `-ldflags "-X main.version=…"`. O `git describe` retorna a tag móvel `v0`
-  (avançada automaticamente por `tag-major.yml`), usada para pin do GitHub Action.
-- **Polaris:** tratado como **implementado** — existe
+- **Reference version:** the current state is **v0.8.3** (revision 2026-07-04).
+  The number comes from the statement/README; the literal in
+  [`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go) is
+  `version = "0.1.0"`, a **build default overridden at release** via
+  `-ldflags "-X main.version=…"`. `git describe` returns the moving `v0` tag
+  (advanced automatically by `tag-major.yml`), used to pin the GitHub Action.
+- **Advisory layer:** treated as **implemented** — `--advice` and the packages
+  `internal/enrich` (Phase 0), `internal/rag` (Phase 2) and `internal/advisor`
+  (Phases 1/3) exist, with the digest-pinned corpus under `knowledge/owasp/` and
+  the `internal/evals` harness in CI. It is **opt-in and off by default**,
+  **presentation-only**, and never touches the deterministic core; without
+  `--advice` the output is byte-identical. This supersedes the previous "no AI
+  until v1" assumption while keeping the honest framing: the **core has no AI**.
+- **Polaris:** treated as **implemented** —
   [`internal/adapter/polaris.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/polaris.go)
-  e a família `"polaris": "k8s"` em `internal/consensus/consensus.go`, com
-  mapeamento no `crosswalk/k8s.yaml`. Isso corrige a premissa anterior (v0.2.3),
-  quando Polaris ainda era só referência sem adapter.
-- **Subfases v0.3 "concluídas":** os adapters `kubescape`/`dockle` e a saída XML
-  existem no código e passam contract tests; o gap de Polaris foi fechado na
-  Expansão, então v0.3 é marcada como **Concluído** (não mais "em andamento").
-- **Policy-as-code:** distinguido em dois níveis — (a) `conftest` **já** roda o
-  seu Rego contra arquivos e produz findings MISCONFIG (entregue na Expansão);
-  (b) o **gate Rego sobre os findings normalizados/correlacionados** do Quorum
-  segue **planejado** (V2). São recursos distintos e complementares.
-- **Crosswalk:** todos os mapeamentos são **derivados de output real** dos
-  scanners (`false split > false merge`); antes de produção, valide contra os
-  catálogos oficiais AVD/CIS.
-- **Datas:** nenhuma data de calendário é compromisso; os blocos do Gantt são
-  sequenciais e indicativos. O único gate real de release é uma tag SemVer.
-- **Conteúdo das fases V2/V3/Longo prazo:** descrito como **proposta** derivada
-  da linha "v1.0/future" do README; detalhes de implementação (formato de cache,
-  esquema de políticas, nomes de profiles) são ilustrativos e sujeitos a design.
-- **Itens "Fora de escopo":** derivados explicitamente dos princípios declarados
-  (CLI/Docker only; sem web/DB/REST/auth/IA); não são funcionalidades removidas,
-  e sim categorias nunca pretendidas para o núcleo. A telemetria `--metrics` é um
-  arquivo texto Prometheus (não um servidor), coerente com o modelo batch.
+  exists and the `"polaris": "k8s"` family in `internal/consensus/consensus.go`,
+  with a mapping in `crosswalk/k8s.yaml`. This corrects the earlier assumption
+  (v0.2.3), when Polaris was still only a reference without an adapter.
+- **v0.3 subphases "done":** the `kubescape`/`dockle` adapters and the XML output
+  exist in the code and pass contract tests; the Polaris gap was closed in
+  Expansion, so v0.3 is marked as **Done** (no longer "in progress").
+- **Policy-as-code:** distinguished at two levels — (a) `conftest` **already**
+  runs your Rego against files and produces MISCONFIG findings (delivered in
+  Expansion); (b) the **Rego gate over Quorum's normalized/correlated findings**
+  remains **planned** (V2). They are distinct and complementary features.
+- **Crosswalk:** all mappings are **derived from real scanner output**
+  (`false split > false merge`); before production, validate against the official
+  AVD/CIS catalogs. The knowledge pack + crosswalk now carry a SLSA attestation
+  per release.
+- **Dates:** no calendar date is a commitment; the Gantt blocks are sequential and
+  indicative. The only real release gate is a SemVer tag.
+- **Content of the V2/V3/Long-term phases:** described as a **proposal** derived
+  from the README's "v1.0/future" line; implementation details (cache format,
+  policy schema, profile names) are illustrative and subject to design.
+- **"Out of scope" items:** derived explicitly from the stated principles
+  (CLI/Docker only; no web/DB/REST/auth, no AI in the core); they are not removed
+  features but categories never intended for the core. The `--metrics` telemetry
+  is a Prometheus textfile (not a server), consistent with the batch model, and
+  the advisory layer stays opt-in and local-first.
+</content>
+</invoke>

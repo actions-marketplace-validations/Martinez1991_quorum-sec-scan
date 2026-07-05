@@ -1,54 +1,53 @@
-# Interfaces (CLI) e Formatos de Saída
+# Interfaces (CLI) and Output Formats
 
-> **Versão documentada:** v0.7.4 · **Revisão:** 2026-07-04
+> **Documented version:** v0.8.3 · **Revision:** 2026-07-04
 
-O Quorum (`quorum-sec-scan`, v0.7.4) é uma ferramenta **CLI/Docker only** de _consensus
-security scanning_. Não há frontend web, banco de dados relacional, API REST/HTTP ou
-camada de autenticação. Portanto, o equivalente a "APIs" deste produto é o conjunto de
-**contratos de interface** que ele expõe ao mundo externo:
+Quorum (`quorum-sec-scan`, v0.8.3) is a **CLI/Docker-only** _consensus security
+scanning_ tool. There is no web frontend, relational database, REST/HTTP API or
+authentication layer. Therefore, this product's equivalent of "APIs" is the set of
+**interface contracts** it exposes to the outside world:
 
-1. A **interface de linha de comando** (`quorum scan`, `quorum list-scanners`) — entradas
-   (args/flags/env), saídas (stdout/stderr/arquivo) e _exit codes_;
-2. Os **formatos de saída** (SARIF primário, JSON, XML) — cada um um contrato de
-   serialização estável — mais a **telemetria Prometheus** (`--metrics`) como formato
-   auxiliar;
-3. A **GitHub Action composite** (`action.yml`) — _inputs_/_outputs_ declarativos que
-   embrulham a imagem `:full` assinada.
+1. The **command-line interface** (`quorum scan`, `quorum list-scanners`) — inputs
+   (args/flags/env), outputs (stdout/stderr/file) and _exit codes_;
+2. The **output formats** (primary SARIF, JSON, XML) — each a stable serialization
+   contract — plus **Prometheus telemetry** (`--metrics`) as an auxiliary format;
+3. The **composite GitHub Action** (`action.yml`) — declarative _inputs_/_outputs_ that
+   wrap the signed `:full` image.
 
-Este documento trata cada comando, flag e formato como um **contrato versionado**: método
-de invocação, entradas, saídas, validação, erros e exemplos. Onde o template "API" pede
-OpenAPI/HTTP, registramos **N/A** com justificativa técnica e entregamos no lugar um
-**JSON Schema** do output JSON e a **interface declarativa do `action.yml`**.
+This document treats each command, flag and format as a **versioned contract**: invocation
+method, inputs, outputs, validation, errors and examples. Where the "API" template asks for
+OpenAPI/HTTP, we record **N/A** with technical justification and deliver instead a
+**JSON Schema** of the JSON output and the **declarative interface of `action.yml`**.
 
-Referências de código (fonte da verdade desta página):
+Code references (source of truth for this page):
 [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go), [`cmd/quorum/root.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/root.go),
 [`internal/report/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report), [`internal/orchestrator/orchestrator.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/orchestrator/orchestrator.go),
 [`internal/adapter/adapter.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter/adapter.go), [`internal/model/model.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/model/model.go), [`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml).
 
 ---
 
-## 1. Por que "API HTTP / OpenAPI = N/A"
+## 1. Why "HTTP API / OpenAPI = N/A"
 
-| Item do template "API" | Aplicabilidade no Quorum | Justificativa técnica |
+| "API" template item | Applicability in Quorum | Technical justification |
 | --- | --- | --- |
-| Endpoint HTTP / REST | **N/A** | Não existe servidor, daemon ou _listener_ de rede. O binário roda, produz o relatório e termina. O `root.go` declara explicitamente "No panel, no daemon". |
-| Especificação OpenAPI/Swagger | **N/A** | Não há superfície HTTP a descrever. O contrato equivalente é a **CLI** (esta página) + o **JSON Schema do output** (§7) + a **interface do `action.yml`** (§8). |
-| Autenticação / OAuth / API keys | **N/A** | Sem contas, sem sessão, sem multi-tenant. A única credencial relevante é a verificação **keyless cosign (OIDC)** da imagem na Action — não é autenticação de usuário. Passthrough de chaves de plataforma (ex.: `--bc-api-key` do Checkov) é feito por env, não por login. Ver [10-infraestrutura.md](10-infraestrutura.md). |
-| _Rate limiting_ de API | **N/A para a CLI**; aplica-se de forma indireta ao OSV.dev | A CLI não impõe nem sofre _rate limit_ próprio. O único acesso de rede é a resolução de aliases via OSV.dev, com **degradação graciosa** em falha/limite e desligamento total via `--offline`. Ver §5 e [07-persistencia-e-artefatos.md](07-persistencia-e-artefatos.md). |
-| _Quotas_ / limites de recurso | Aplica-se como **caps de DoS por env** | Dois tetos protegem o processo: `QUORUM_MAX_OUTPUT_BYTES` (512 MiB de stdout bufferizado por scanner) e `QUORUM_MAX_TARGET_BYTES` (20 GiB de árvore em disco). Ver §4.3. |
-| Versionamento de API | Aplica-se como **versionamento por release/semver** + **schema `quorum/v1`** | Ver §9. |
+| HTTP / REST endpoint | **N/A** | There is no server, daemon or network _listener_. The binary runs, produces the report and exits. `root.go` explicitly states "No panel, no daemon". |
+| OpenAPI/Swagger specification | **N/A** | There is no HTTP surface to describe. The equivalent contract is the **CLI** (this page) + the **JSON Schema of the output** (§7) + the **`action.yml` interface** (§8). |
+| Authentication / OAuth / API keys | **N/A** | No accounts, no session, no multi-tenancy. The only relevant credential is the **keyless cosign (OIDC)** verification of the image in the Action — it is not user authentication. Passthrough of platform keys (e.g. Checkov's `--bc-api-key`) is done via env, not login. See [10-infraestrutura.md](10-infraestrutura.md). |
+| API _rate limiting_ | **N/A for the CLI**; applies indirectly to OSV.dev | The CLI neither imposes nor suffers its own _rate limit_. The only network access is alias resolution via OSV.dev, with **graceful degradation** on failure/limit and full shutdown via `--offline`. See §5 and [07-persistencia-e-artefatos.md](07-persistencia-e-artefatos.md). |
+| _Quotas_ / resource limits | Applies as **DoS caps via env** | Two ceilings protect the process: `QUORUM_MAX_OUTPUT_BYTES` (512 MiB of buffered stdout per scanner) and `QUORUM_MAX_TARGET_BYTES` (20 GiB of on-disk tree). See §4.3. |
+| API versioning | Applies as **release/semver versioning** + the **`quorum/v1` schema** | See §9. |
 
-> A rede só é tocada para enriquecimento de aliases (OSV.dev) e, no contexto da Action,
-> para baixar/verificar a imagem. O fluxo de scan em si é local ao host/contêiner.
+> The network is only touched for alias enrichment (OSV.dev) and, in the Action's context,
+> to pull/verify the image. The scan flow itself is local to the host/container.
 
 ---
 
-## 2. Mapa das interfaces
+## 2. Interface map
 
 ```mermaid
 flowchart LR
-    subgraph Invocacao
-        A[Binário nativo<br/>quorum]
+    subgraph Invocation
+        A[Native binary<br/>quorum]
         B[Docker<br/>ghcr.io/.../quorum-sec-scan:full|:slim]
         C[GitHub Action<br/>Martinez1991/quorum-sec-scan@v0]
     end
@@ -56,192 +55,201 @@ flowchart LR
     B --> CLI
     C -->|docker run| B
     CLI -->|scan <target>| ORCH[Orchestrator<br/>12 scanners]
-    CLI -->|list-scanners| REG[Registro de adapters]
+    CLI -->|list-scanners| REG[Adapter registry]
     ORCH --> REP[report.Write]
     REP -->|sarif / json / xml| OUT{--output?}
-    OUT -->|vazio| STDOUT[stdout]
-    OUT -->|arquivo| FILE[arquivo 0600 no disco]
+    OUT -->|empty| STDOUT[stdout]
+    OUT -->|file| FILE[0600 file on disk]
     ORCH -.->|--metrics| MET[report.WriteMetrics<br/>Prometheus textfile 0644]
-    CLI -->|progresso/summary| STDERR[stderr text|json]
+    CLI -->|progress/summary| STDERR[stderr text|json]
     CLI -->|0 / 1 / 2| EXIT[exit code]
 ```
 
 ---
 
-## 3. Contrato global da CLI
+## 3. Global CLI contract
 
-| Aspecto | Contrato |
+| Aspect | Contract |
 | --- | --- |
-| Binário | `quorum` |
-| Comandos | `scan <target>`, `list-scanners` |
-| Flags globais | `--version` / `-v` (imprime a versão), `--help` / `-h` |
-| Versão | Injetada em build via `-ldflags "-X main.version=..."`; default de fallback `0.1.0` (`root.go`). A versão também é estampada no driver SARIF e no namespace de fingerprint (`report.Version`). |
-| `stdout` | **Apenas o relatório** quando `--output` está vazio. Nada mais é escrito em stdout. |
-| `stderr` | Logs de progresso e o bloco de _summary_ humano. Formato de log selecionável por `--log-format text\|json`. Silenciável com `--quiet`/`-q`. |
-| Comportamento de erro | `SilenceUsage: true` e `SilenceErrors: true` no root — erros são tratados pelo `main` (sem _usage dump_ ruidoso). |
+| Binary | `quorum` |
+| Commands | `scan <target>`, `list-scanners`, `advise-index` |
+| Global flags | `--version` / `-v` (prints the version), `--help` / `-h` |
+| Version | Injected at build via `-ldflags "-X main.version=..."`; fallback default `0.1.0` (`root.go`). The version is also stamped into the SARIF driver and the fingerprint namespace (`report.Version`). |
+| `stdout` | **Only the report** when `--output` is empty. Nothing else is written to stdout. |
+| `stderr` | Progress logs and the human _summary_ block. Log format selectable via `--log-format text\|json`. Silenceable with `--quiet`/`-q`. |
+| Error behavior | `SilenceUsage: true` and `SilenceErrors: true` on the root — errors are handled by `main` (no noisy _usage dump_). |
 
-### 3.1 Contrato de exit codes (compartilhado por todos os comandos)
+### 3.1 Exit-code contract (shared by all commands)
 
-| Exit code | Significado | Origem no código |
+| Exit code | Meaning | Origin in code |
 | --- | --- | --- |
-| `0` | OK — execução concluída e **nenhum finding atingiu `--fail-on`** (ou `--fail-on` ausente). | Retorno normal de `runScan`. |
-| `1` | **Gate disparado** — pelo menos um finding tem severidade `>= --fail-on`. | `os.Exit(1)` em `runScan` após `severity.AtLeast(worst, failThreshold)`. |
-| `2` | **Erro de uso ou runtime** — flag inválida, baseline inexistente, formato desconhecido, `--log-format` inválido, target iniciando com `-`, target acima do cap de tamanho, falha de carga de crosswalk, erro fatal do pipeline. | Retorno de `error` de `RunE`, convertido em exit 2 pelo `main`. |
+| `0` | OK — execution completed and **no finding reached `--fail-on`** (or `--fail-on` absent). | Normal return of `runScan`. |
+| `1` | **Gate tripped** — at least one finding has severity `>= --fail-on`. | `os.Exit(1)` in `runScan` after `severity.AtLeast(worst, failThreshold)`. |
+| `2` | **Usage or runtime error** — invalid flag, missing baseline, unknown format, invalid `--log-format`, target starting with `-`, target over the size cap, crosswalk load failure, fatal pipeline error. | `error` return from `RunE`, converted to exit 2 by `main`. |
 
-> Princípio operacional: o exit code é o **mecanismo de gating em CI**. `0` não significa
-> "seguro" — significa "nada cruzou o limiar". O próprio _summary_ reforça: _"0 findings is
-> not proof of safety"_. Ver [09-backend.md](09-backend.md).
+> Operational principle: the exit code is the **gating mechanism in CI**. `0` does not mean
+> "safe" — it means "nothing crossed the threshold". The _summary_ itself reinforces: _"0 findings is
+> not proof of safety"_. See [09-backend.md](09-backend.md).
 
 ---
 
-## 4. Comando `scan <target>` — contrato detalhado
+## 4. `scan <target>` command — detailed contract
 
-### 4.1 Invocação
+### 4.1 Invocation
 
 ```text
 quorum scan <target> [flags]
 ```
 
-- `<target>` é **obrigatório e exatamente 1 argumento** (`cobra.ExactArgs(1)`). Zero ou
-  mais de um argumento → erro de uso (exit 2).
-- `<target>` é uma referência de imagem (`alpine:3.19`), um diretório de
-  repositório/IaC (`.`, `/work`) ou um diretório de manifestos k8s.
-- **Hardening (anti argument-injection):** um `<target>` iniciando com `-` é **recusado**
-  (`validateTargetRef`), pois um scanner downstream poderia interpretá-lo como flag. Para um
-  caminho literal, use `./-nome` (exit 2 com a mensagem sugerindo a forma).
+- `<target>` is **required and exactly 1 argument** (`cobra.ExactArgs(1)`). Zero or
+  more than one argument → usage error (exit 2).
+- `<target>` is an image reference (`alpine:3.19`), a repository/IaC directory
+  (`.`, `/work`) or a k8s manifests directory.
+- **Hardening (anti argument-injection):** a `<target>` starting with `-` is **rejected**
+  (`validateTargetRef`), since a downstream scanner could interpret it as a flag. For a
+  literal path, use `./-name` (exit 2 with a message suggesting the form).
 
-### 4.2 Entradas — flags
+### 4.2 Inputs — flags
 
-Definidas em [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) (`newScanCmd`):
+Defined in [`cmd/quorum/scan.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/cmd/quorum/scan.go) (`newScanCmd`):
 
-| Flag | Curta | Tipo | Default | Descrição / validação |
+| Flag | Short | Type | Default | Description / validation |
 | --- | --- | --- | --- | --- |
-| `--type` | — | string | `""` (inferido) | `image \| repo \| k8s`. Aceita aliases: `repo` = `fs`/`dir`, `k8s` = `kubernetes`/`manifests`. Valor inválido → erro (exit 2). Se omitido, infere: caminho existente em disco ⇒ `repo`; caso contrário ⇒ `image`. |
-| `--scanners` | — | string (CSV) | `""` (todos) | Lista separada por vírgula. Normalizada para minúsculas, espaços e itens vazios descartados. Nomes desconhecidos **não abortam**: geram `warning: unknown scanner ...` e são ignorados (orchestrator). |
-| `--format` | `-f` | string | `sarif` | `sarif \| json \| xml` (case-insensitive, _trimmed_). Inválido → `unknown format ...` (exit 2). |
-| `--output` | `-o` | string | `""` (stdout) | Caminho do arquivo de saída. O caminho é normalizado com `filepath.Clean`; diretórios pais são criados (`MkdirAll 0755`); o arquivo é escrito com modo **`0600`** (owner-only — o relatório pode carregar detalhe sensível de findings). Vazio ⇒ stdout. |
-| `--fail-on` | — | string | `""` | `critical \| high \| medium \| low`. Habilita gating. Inválido → erro (exit 2). |
-| `--min-severity` | — | string | `""` | Remove findings abaixo deste nível **do relatório e do gating** (filtro aplicado antes de emitir/gating). Inválido → erro (exit 2). |
-| `--baseline` | — | string | `.quorumignore` | Arquivo de fingerprints/correlationKeys a suprimir. Se o usuário **passou explicitamente** a flag e o arquivo não existe ⇒ erro (exit 2). Se for o default e não existir ⇒ segue sem baseline. |
-| `--crosswalk` | — | string | `./crosswalk` | Diretório de mapeamentos. Se default e `./crosswalk` ausente, faz **fallback automático** para `/opt/quorum/crosswalk` (bundle da imagem). Se passado explicitamente, é respeitado _verbatim_. |
-| `--advice` | — | bool | `false` | Anexa **remediação determinística por template + referências OWASP** aos findings, incluindo **retrieval (RAG) de um corpus OWASP versionado e pinado por digest** (`knowledge/owasp/`, retrieval **léxico determinístico**, sem modelo). Camada consultiva, **sem IA** por padrão; _presentational-only_: **não altera** `correlationKey`/`fingerprint`/`confidence`/severidade nem o gating. Sem a flag, a saída é **byte-idêntica**. Ver [21-proposta-ia](21-proposta-ia.md) (Fases 0 e 2). |
-| `--knowledge` | — | string | `./knowledge` | Diretório do _knowledge pack_ (templates + refs OWASP) usado por `--advice`. Mesmo fallback do crosswalk: se default e ausente, cai para `/opt/quorum/knowledge` (bundle da imagem). |
-| `--advice-provider` | — | string | `none` | `none \| local \| remote`. Com `local`, consulta um **LLM local** (endpoint OpenAI-compatible) para **recomendação** por finding. Com `remote`, consulta uma **API externa** (Fase 3) — **envia os findings para fora do host**, então exige `--advice-allow-egress` + `QUORUM_ADVICE_API_KEY`, é **bloqueado por `--offline`** e **recusa `--fix`** (não faz upload de código). **Presentational-only**, rotulado `"AI-generated, advisory only"`; não afeta o gating. Degradação graciosa: modelo fora do ar ⇒ sem `advice`, scan **não falha**. `local` é on-host (não desligado por `--offline`). |
-| `--advice-allow-egress` | — | bool | `false` | **Consentimento explícito** para enviar findings (títulos, caminhos, controles) a um serviço externo. **Obrigatório** para `--advice-provider=remote`; sem ele, o remoto é recusado. |
-| `--advice-endpoint` | — | string | `http://localhost:11434/v1` | Base URL OpenAI-compatible (ex.: Ollama) para `--advice-provider=local`. |
-| `--advice-model` | — | string | `qwen2.5-coder:7b` | Id do modelo local. Compõe a chave de cache (reprodutibilidade). |
-| `--advice-embed-model` | — | string | `nomic-embed-text` | Modelo de **embedding** para retrieval **semântico** do corpus OWASP. Só usado quando o corpus traz vetores (`embedding:`) **e** `--advice-provider=local`; caso contrário o retrieval é **léxico** (sem modelo). |
-| `--advice-cache` | — | string | `~/.cache/quorum/advice.json` | Cache de _advice_ por `fingerprint+modelo`. Mesmo finding+modelo ⇒ mesma recomendação (servida do cache). |
-| `--advice-max` | — | int | `50` | Máx. de findings enviados ao modelo por run (`0` = sem limite). Bound de custo/latência. |
-| `--fix` | — | string | `off` | `off \| suggest`. Com `suggest`, o modelo propõe um **patch** que só é anexado se passar no **verify-the-fix** (re-scan do arquivo corrigido: finding some **e** arquivo parseia). **Nunca aplica** automaticamente. Escopo: IaC/K8s (`MISCONFIG`/`K8S_POSTURE`); SCA/CVE e imagem ficam de fora. |
-| `--cache` | — | string | `~/.cache/quorum/aliases.json` (via `os.UserCacheDir`) | Arquivo de cache do resolvedor de aliases. Fallback `.quorum-cache.json` se o cache dir do SO não resolver. |
-| `--metrics` | — | string | `""` (desligado) | Escreve **métricas Prometheus text-format** neste arquivo, além do relatório normal (telemetria). Caminho normalizado com `filepath.Clean`; dirs pais criados; arquivo escrito com modo `0644` (contagens não-sensíveis, feitas para _scraping_). Ver §7.5. |
-| `--log-format` | — | string | `text` | `text \| json`. Controla a forma dos logs de progresso em **stderr**. `text` ⇒ `[quorum] ...`; `json` ⇒ uma linha JSON por evento (`{"ts","level","msg"}`). Inválido → `invalid --log-format "x" (want text\|json)` (exit 2). |
-| `--timeout` | — | duration | `5m` | _Timeout_ **por scanner** (não global). Formato Go `time.Duration` (`30s`, `2m`, `1h`). |
-| `--offline` | — | bool | `false` | Desliga lookups OSV.dev (usa aliases locais do scanner + cache). |
-| `--quiet` | `-q` | bool | `false` | Suprime logs de progresso e o _summary_ em stderr (independe de `--log-format`). |
+| `--type` | — | string | `""` (inferred) | `image \| repo \| k8s`. Accepts aliases: `repo` = `fs`/`dir`, `k8s` = `kubernetes`/`manifests`. Invalid value → error (exit 2). If omitted, infers: a path existing on disk ⇒ `repo`; otherwise ⇒ `image`. |
+| `--scanners` | — | string (CSV) | `""` (all) | Comma-separated list. Normalized to lowercase, spaces and empty items dropped. Unknown names **do not abort**: they emit `warning: unknown scanner ...` and are ignored (orchestrator). |
+| `--format` | `-f` | string | `sarif` | `sarif \| json \| xml` (case-insensitive, _trimmed_). Invalid → `unknown format ...` (exit 2). |
+| `--output` | `-o` | string | `""` (stdout) | Output file path. The path is normalized with `filepath.Clean`; parent directories are created (`MkdirAll 0755`); the file is written with mode **`0600`** (owner-only — the report may carry sensitive finding detail). Empty ⇒ stdout. |
+| `--fail-on` | — | string | `""` | `critical \| high \| medium \| low`. Enables gating. Invalid → error (exit 2). |
+| `--min-severity` | — | string | `""` | Removes findings below this level **from the report and from gating** (filter applied before emitting/gating). Invalid → error (exit 2). |
+| `--baseline` | — | string | `.quorumignore` | File of fingerprints/correlationKeys to suppress. If the user **explicitly passed** the flag and the file does not exist ⇒ error (exit 2). If it is the default and does not exist ⇒ proceeds without a baseline. |
+| `--crosswalk` | — | string | `./crosswalk` | Mappings directory. If default and `./crosswalk` is absent, **automatically falls back** to `/opt/quorum/crosswalk` (image bundle). If passed explicitly, it is honored _verbatim_. |
+| `--advice` | — | bool | `false` | Attaches **deterministic template-based remediation + OWASP references** to findings, including **retrieval (RAG) from a versioned, digest-pinned OWASP corpus** (`knowledge/owasp/`, **deterministic lexical** retrieval, no model). Advisory layer, **no AI** by default; _presentation-only_: it **does not change** `correlationKey`/`fingerprint`/`confidence`/severity nor the gating. Without the flag, the output is **byte-identical**. See [21-proposta-ia](21-proposta-ia.md) (Phases 0 and 2). |
+| `--knowledge` | — | string | `./knowledge` | Directory of the _knowledge pack_ (templates + OWASP refs) used by `--advice`. Same fallback as the crosswalk: if default and absent, falls back to `/opt/quorum/knowledge` (image bundle). |
+| `--advice-provider` | — | string | `none` | `none \| local \| remote`. With `local`, it queries an **on-host LLM** (OpenAI-compatible endpoint) for a per-finding **recommendation**. With `remote`, it queries an **external API** (Phase 3) — it **sends findings off-host**, so it requires `--advice-allow-egress` + `QUORUM_ADVICE_API_KEY`, is **blocked by `--offline`** and **refuses `--fix`** (does not upload code). **Presentation-only**, labeled `"AI-generated, advisory only"`; does not affect gating. Graceful degradation: model unreachable ⇒ no `advice`, the scan **does not fail**. `local` is on-host (not disabled by `--offline`). |
+| `--advice-allow-egress` | — | bool | `false` | **Explicit consent** to send findings (titles, paths, controls) to an external service. **Required** for `--advice-provider=remote`; without it, remote is refused. |
+| `--advice-endpoint` | — | string | `http://localhost:11434/v1` | OpenAI-compatible base URL (e.g. Ollama) for `--advice-provider=local`. |
+| `--advice-model` | — | string | `qwen2.5-coder:7b` | Local model id. Composes the cache key (reproducibility). |
+| `--advice-embed-model` | — | string | `nomic-embed-text` | **Embedding** model for **semantic** retrieval of the OWASP corpus. Only used when the corpus ships vectors (`embedding:`) **and** `--advice-provider=local`; otherwise retrieval is **lexical** (no model). |
+| `--advice-cache` | — | string | `~/.cache/quorum/advice.json` | Cache of _advice_ keyed by `fingerprint+model`. Same finding+model ⇒ same recommendation (served from cache). |
+| `--advice-max` | — | int | `50` | Max findings sent to the model per run (`0` = no cap). Cost/latency bound. |
+| `--fix` | — | string | `off` | `off \| suggest`. With `suggest`, the model proposes a **patch** that is only attached if it passes the **verify-the-fix** (re-scan of the fixed file: the finding is gone **and** the file parses). It **never applies** automatically. Scope: IaC/K8s (`MISCONFIG`/`K8S_POSTURE`); SCA/CVE and image are left out. |
+| `--cache` | — | string | `~/.cache/quorum/aliases.json` (via `os.UserCacheDir`) | Cache file for the alias resolver. Falls back to `.quorum-cache.json` if the OS cache dir does not resolve. |
+| `--metrics` | — | string | `""` (off) | Writes **Prometheus text-format metrics** to this file, alongside the normal report (telemetry). Path normalized with `filepath.Clean`; parent dirs created; file written with mode `0644` (non-sensitive counts, meant for _scraping_). See §7.5. |
+| `--log-format` | — | string | `text` | `text \| json`. Controls the shape of progress logs on **stderr**. `text` ⇒ `[quorum] ...`; `json` ⇒ one JSON line per event (`{"ts","level","msg"}`). Invalid → `invalid --log-format "x" (want text\|json)` (exit 2). |
+| `--timeout` | — | duration | `5m` | **Per-scanner** _timeout_ (not global). Go `time.Duration` format (`30s`, `2m`, `1h`). |
+| `--offline` | — | bool | `false` | Turns off OSV.dev lookups (uses the scanner's local aliases + cache). |
+| `--quiet` | `-q` | bool | `false` | Suppresses progress logs and the _summary_ on stderr (independent of `--log-format`). |
 
-> **Nota sobre o _probe_ de versão**: o _timeout_ de _probe_ (`Options.ProbeTime`, default
-> interno) é uma constante do orchestrator e **não é exposto como flag** nesta versão.
-> Distingue _timeout_ / killed(OOM) / não-instalado. Ver [09-backend.md](09-backend.md).
+> **Note on the version _probe_**: the _probe_ timeout (`Options.ProbeTime`, internal
+> default) is an orchestrator constant and is **not exposed as a flag** in this version.
+> It distinguishes _timeout_ / killed(OOM) / not-installed. See [09-backend.md](09-backend.md).
 
-### 4.3 Entradas — variáveis de ambiente
+### 4.3 Inputs — environment variables
 
-Diferente de versões anteriores, a CLI **passou a ler variáveis de ambiente próprias** (não
-há binding env→flag para as flags acima, mas há env para _passthrough_ e para os caps de
-DoS). Herdadas do ambiente / do SO:
+Unlike earlier versions, the CLI **now reads its own environment variables** (there is no
+env→flag binding for the flags above, but there is env for _passthrough_ and for the DoS
+caps). Inherited from the environment / OS:
 
-- `HOME` / equivalentes — usadas por `os.UserCacheDir()` para resolver o default de `--cache`.
+- `HOME` / equivalents — used by `os.UserCacheDir()` to resolve the default of `--cache`.
 
-**Passthrough por scanner** (`internal/adapter/adapter.go`, `extraArgs`):
+**Per-scanner passthrough** (`internal/adapter/adapter.go`, `extraArgs`):
 
-- `QUORUM_<SCANNER>_ARGS` — argumentos extras de CLI **anexados** à invocação daquele
-  scanner, sem alterar o adapter. `<SCANNER>` é o nome do adapter em MAIÚSCULAS (ex.:
+- `QUORUM_<SCANNER>_ARGS` — extra CLI arguments **appended** to that scanner's
+  invocation, without changing the adapter. `<SCANNER>` is the adapter name in UPPERCASE (e.g.
   `QUORUM_TRIVY_ARGS`, `QUORUM_GRYPE_ARGS`, `QUORUM_CHECKOV_ARGS`, `QUORUM_KICS_ARGS`,
-  `QUORUM_DOCKLE_ARGS`, `QUORUM_KUBESCAPE_ARGS`). O valor é dividido _shell-style_ (respeita
-  aspas simples/duplas; sem expansão de variável). Uso típico: `QUORUM_CHECKOV_ARGS="--bc-api-key <key> --repo-id org/repo"`
-  destrava políticas Prisma Cloud/Bridgecrew através do Checkov OSS embarcado. É controle de
-  **operador** (mesmo nível de confiança das flags); valores podem carregar segredos e por
-  isso **não são ecoados**.
+  `QUORUM_DOCKLE_ARGS`, `QUORUM_KUBESCAPE_ARGS`). The value is split _shell-style_ (respects
+  single/double quotes; no variable expansion). Typical use: `QUORUM_CHECKOV_ARGS="--bc-api-key <key> --repo-id org/repo"`
+  unlocks Prisma Cloud/Bridgecrew policies through the embedded Checkov OSS. It is an
+  **operator** control (same trust level as the flags); values may carry secrets and for that
+  reason **are not echoed**.
 
-**Caps de proteção (DoS):**
+**Protection caps (DoS):**
 
-- `QUORUM_MAX_OUTPUT_BYTES` — teto de stdout bufferizado **por scanner** (default 512 MiB).
-  Se um scanner (ou um _zip/xml bomb_) exceder, o run é abortado com erro claro em vez de
-  causar OOM. `internal/adapter/adapter.go`.
-- `QUORUM_MAX_TARGET_BYTES` — teto do tamanho em disco de um target `repo`/`k8s` (default
-  20 GiB; `0` desabilita). A varredura de tamanho para assim que o cap é cruzado (repos
-  normais pagam só um _stat_ leve). Alvos `image` (sem árvore local) são ignorados. Valor
-  inválido → erro (exit 2). `cmd/quorum/scan.go` (`checkTargetSize`).
+- `QUORUM_MAX_OUTPUT_BYTES` — ceiling of buffered stdout **per scanner** (default 512 MiB).
+  If a scanner (or a _zip/xml bomb_) exceeds it, the run is aborted with a clear error instead of
+  causing OOM. `internal/adapter/adapter.go`.
+- `QUORUM_MAX_TARGET_BYTES` — ceiling for the on-disk size of a `repo`/`k8s` target (default
+  20 GiB; `0` disables). The size walk stops as soon as the cap is crossed (normal repos pay
+  only a light _stat_). `image` targets (no local tree) are ignored. Invalid value → error
+  (exit 2). `cmd/quorum/scan.go` (`checkTargetSize`).
 
-A **Action** (`action.yml`) injeta os _inputs_ como env **dentro do seu próprio script
-shell**, traduzindo-os para flags da CLI e para `QUORUM_<SCANNER>_ARGS`; isso é detalhe da
-Action (§8), não da CLI.
+The **Action** (`action.yml`) injects the _inputs_ as env **inside its own shell script**,
+translating them to CLI flags and to `QUORUM_<SCANNER>_ARGS`; that is an Action detail (§8),
+not a CLI one.
 
-### 4.4 Saídas
+### 4.4 Outputs
 
 ```mermaid
 flowchart TD
     R[runScan] --> EMIT[emit]
     EMIT -->|output == ""| SO[cmd.OutOrStdout → stdout]
-    EMIT -->|output != ""| WF[filepath.Clean<br/>os.WriteFile 0600<br/>cria dirs pais]
+    EMIT -->|output != ""| WF[filepath.Clean<br/>os.WriteFile 0600<br/>creates parent dirs]
     R --> PS[printSummary → stderr]
-    PS -. --quiet .-> NADA[suprimido]
+    PS -. --quiet .-> NONE[suppressed]
     R -->|--metrics != ""| MW[writeMetricsFile 0644<br/>Prometheus textfile]
     R --> GATE{gating?}
     GATE -->|worst >= fail-on| EX1[os.Exit 1]
-    GATE -->|caso contrário| EX0[return nil → 0]
+    GATE -->|otherwise| EX0[return nil → 0]
 ```
 
-- **stdout**: o relatório serializado (SARIF/JSON/XML) quando `--output` é vazio.
-- **arquivo (`--output`)**: o mesmo conteúdo, com modo `0600`.
-- **arquivo (`--metrics`)**: métricas Prometheus, com modo `0644` (§7.5).
-- **stderr**: logs de progresso (`target=... type=... crosswalk=N rules ...`, status por
-  scanner, linha de filtragem quando há supressões) e o bloco `── quorum summary ──`
-  (contagens por severidade, multi-detectados, _elapsed_, e a nota "0 findings is not proof
-  of safety"). No modo `--log-format json`, os logs de progresso saem como uma linha JSON por
-  evento; o bloco de _summary_ humano permanece em texto. Tudo é suprimido por `--quiet`.
+- **stdout**: the serialized report (SARIF/JSON/XML) when `--output` is empty.
+- **file (`--output`)**: the same content, with mode `0600`.
+- **file (`--metrics`)**: Prometheus metrics, with mode `0644` (§7.5).
+- **stderr**: progress logs (`target=... type=... crosswalk=N rules ...`, per-scanner
+  status, a filtering line when there are suppressions) and the `── quorum summary ──`
+  block (counts by severity, multi-detected, _elapsed_, and the note "0 findings is not proof
+  of safety"). In `--log-format json` mode, progress logs come out as one JSON line per event;
+  the human _summary_ block stays as text. Everything is suppressed by `--quiet`.
 
-### 4.5 Validação e erros (resumo)
+### 4.5 Validation and errors (summary)
 
-| Condição | Mensagem (forma) | Exit |
+| Condition | Message (form) | Exit |
 | --- | --- | --- |
-| Nº de args ≠ 1 | erro de args do cobra | 2 |
-| `<target>` inicia com `-` | `invalid target "-x": must not start with '-' (use "./-x" for a path)` | 2 |
-| `--type` inválido | `invalid --type "x" (want image\|repo\|k8s)` | 2 |
-| `--log-format` inválido | `invalid --log-format "x" (want text\|json)` | 2 |
-| Target acima do cap | `target "x" exceeds the N-byte size cap (...QUORUM_MAX_TARGET_BYTES)` | 2 |
-| `QUORUM_MAX_TARGET_BYTES` não-numérico | `invalid QUORUM_MAX_TARGET_BYTES "x"` | 2 |
-| `--fail-on` inválido | `invalid --fail-on "x" (want critical\|high\|medium\|low)` | 2 |
-| `--min-severity` inválido | `invalid --min-severity "x" (...)` | 2 |
-| `--baseline` explícito inexistente | `baseline file not found: <path>` | 2 |
-| `--format` inválido | `unknown format "x" (want sarif\|json\|xml)` | 2 |
-| Falha ao carregar crosswalk | `loading crosswalk: ...` | 2 |
-| Falha ao escrever métricas | `writing metrics: ...` | 2 |
-| Erro no pipeline (orchestrator) | erro propagado | 2 |
-| Finding `>= --fail-on` | (não é erro) gate logado, exit 1 | 1 |
+| # of args ≠ 1 | cobra args error | 2 |
+| `<target>` starts with `-` | `invalid target "-x": must not start with '-' (use "./-x" for a path)` | 2 |
+| Invalid `--type` | `invalid --type "x" (want image\|repo\|k8s)` | 2 |
+| Invalid `--log-format` | `invalid --log-format "x" (want text\|json)` | 2 |
+| Target over the cap | `target "x" exceeds the N-byte size cap (...QUORUM_MAX_TARGET_BYTES)` | 2 |
+| Non-numeric `QUORUM_MAX_TARGET_BYTES` | `invalid QUORUM_MAX_TARGET_BYTES "x"` | 2 |
+| Invalid `--fail-on` | `invalid --fail-on "x" (want critical\|high\|medium\|low)` | 2 |
+| Invalid `--min-severity` | `invalid --min-severity "x" (...)` | 2 |
+| Invalid `--advice-provider` | `invalid --advice-provider "x" (want none\|local\|remote)` | 2 |
+| `remote` without `--advice-allow-egress` | `--advice-provider=remote sends your findings ...; re-run with --advice-allow-egress to consent ...` | 2 |
+| `remote` under `--offline` | `--advice-provider=remote is disabled by --offline ...` | 2 |
+| `remote` without API key | `--advice-provider=remote needs an API key in QUORUM_ADVICE_API_KEY` | 2 |
+| `--fix` with `remote` | `--fix is not allowed with --advice-provider=remote ...` | 2 |
+| Explicit `--baseline` missing | `baseline file not found: <path>` | 2 |
+| Invalid `--format` | `unknown format "x" (want sarif\|json\|xml)` | 2 |
+| Crosswalk load failure | `loading crosswalk: ...` | 2 |
+| Metrics write failure | `writing metrics: ...` | 2 |
+| Pipeline error (orchestrator) | propagated error | 2 |
+| Finding `>= --fail-on` | (not an error) gate logged, exit 1 | 1 |
 
-### 4.6 Exemplos
+### 4.6 Examples
 
 ```bash
-# 1) Scan de repositório, gate em HIGH, SARIF para arquivo (caso típico de CI)
+# 1) Repository scan, gate at HIGH, SARIF to file (typical CI case)
 quorum scan . --type repo --fail-on high -o quorum.sarif
 
-# 2) Scan de imagem, apenas dois scanners, saída JSON em stdout
+# 2) Image scan, only two scanners, JSON output to stdout
 quorum scan alpine:3.19 --type image --scanners trivy,grype --format json
 
-# 3) Manifests k8s, offline, suprimindo achados abaixo de MEDIUM
+# 3) k8s manifests, offline, suppressing findings below MEDIUM
 quorum scan ./k8s --type k8s --offline --min-severity medium
 
-# 4) Com baseline, timeout maior por scanner e métricas Prometheus para textfile
+# 4) With baseline, larger per-scanner timeout and Prometheus metrics to a textfile
 quorum scan . --baseline .quorumignore --timeout 10m \
   -o report.xml -f xml --metrics /var/lib/node_exporter/quorum.prom
 
-# 5) Logs em JSON (para agregadores) e passthrough de args ao Checkov
+# 5) JSON logs (for aggregators) and passthrough of args to Checkov
 QUORUM_CHECKOV_ARGS="--bc-api-key $BC_KEY --repo-id org/repo" \
   quorum scan . --type repo --log-format json --fail-on high -o quorum.sarif
 
-# 6) Via Docker (imagem self-contained :full)
+# 6) Advisory layer with a local model + verify-the-fix suggestions
+quorum scan . --type repo --advice --advice-provider local \
+  --advice-model qwen2.5-coder:7b --fix suggest -o quorum.sarif
+
+# 7) Via Docker (self-contained :full image)
 docker run --rm -v "$PWD:/work" -w /work \
   ghcr.io/martinez1991/quorum-sec-scan:full \
   scan . --type repo --fail-on critical -o quorum.sarif
@@ -249,38 +257,38 @@ docker run --rm -v "$PWD:/work" -w /work \
 
 ---
 
-## 5. `--offline`, OSV.dev e _rate limiting_
+## 5. `--offline`, OSV.dev and _rate limiting_
 
-- Sem `--offline`, o resolvedor de aliases pode consultar **OSV.dev** (preferindo IDs CVE),
-  com cache local em `~/.cache/quorum/aliases.json` (arquivo com modo `0600` e `schemaVersion`
-  — ver [07-persistencia-e-artefatos.md](07-persistencia-e-artefatos.md)).
-- A CLI **não implementa _rate limiting_ próprio** e não expõe controles de _throttling_. Em
-  falha de rede ou indisponibilidade do OSV, há **degradação graciosa**: o pipeline segue com
-  aliases locais do scanner + cache, sem abortar.
-- `--offline` desliga completamente o acesso de rede do resolvedor (`osv` fica `nil` em
-  `runScan`). Em ambientes de CI _air-gapped_, é a flag a usar.
+- Without `--offline`, the alias resolver may query **OSV.dev** (preferring CVE IDs),
+  with a local cache at `~/.cache/quorum/aliases.json` (a file with mode `0600` and a `schemaVersion`
+  — see [07-persistencia-e-artefatos.md](07-persistencia-e-artefatos.md)).
+- The CLI **does not implement its own _rate limiting_** and exposes no _throttling_ controls. On
+  a network failure or OSV unavailability, there is **graceful degradation**: the pipeline continues with
+  the scanner's local aliases + cache, without aborting.
+- `--offline` fully turns off the resolver's network access (`osv` becomes `nil` in
+  `runScan`). In _air-gapped_ CI environments, it is the flag to use.
 
-Detalhes em [07-persistencia-e-artefatos.md](07-persistencia-e-artefatos.md).
+Details in [07-persistencia-e-artefatos.md](07-persistencia-e-artefatos.md).
 
 ---
 
-## 6. Comando `list-scanners` — contrato
+## 6. `list-scanners` command — contract
 
-### 6.1 Invocação
+### 6.1 Invocation
 
 ```text
 quorum list-scanners
 ```
 
-- Sem argumentos, sem flags específicas.
-- Lista os adapters registrados (ordenados por nome) e seus tipos de finding suportados
+- No arguments, no specific flags.
+- Lists the registered adapters (sorted by name) and their supported finding types
   (`Capabilities()`).
 
-### 6.2 Saída
+### 6.2 Output
 
-- **stdout**, uma linha por scanner, formato `"%-12s %v"` (nome alinhado + slice de tipos).
-  Na v0.7.4 são **12 adapters** registrados. A saída canônica (derivada das
-  `Capabilities()` em `internal/adapter/`):
+- **stdout**, one line per scanner, format `"%-12s %v"` (aligned name + slice of types).
+  In v0.8.3 there are **12 registered adapters**. The canonical output (derived from the
+  `Capabilities()` in `internal/adapter/`):
 
 ```text
 checkov      [MISCONFIG]
@@ -297,17 +305,17 @@ tfsec        [MISCONFIG]
 trivy        [VULN MISCONFIG SECRET]
 ```
 
-> Os 12 scanners cobrem quatro famílias: **SCA/VULN** (trivy, grype), **MISCONFIG/IaC**
+> The 12 scanners cover four families: **SCA/VULN** (trivy, grype), **MISCONFIG/IaC**
 > (checkov, kics, terrascan, tfsec, regula, conftest), **K8S_POSTURE** (kubescape, polaris,
-> kube-score) e **IMG_HARDENING** (dockle). O `conftest` roda **policy-as-code** com o seu
-> próprio Rego a partir de `./policy`. Ver [09-backend.md](09-backend.md) e os adapters em
+> kube-score) and **IMG_HARDENING** (dockle). `conftest` runs **policy-as-code** with its
+> own Rego from `./policy`. See [09-backend.md](09-backend.md) and the adapters in
 > [`internal/adapter/`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/adapter).
 
-## 6b. Comando `advise-index` — habilitar o RAG semântico
+## 6b. `advise-index` command — enabling semantic RAG
 
-O corpus OWASP ([21-proposta-ia](21-proposta-ia.md), Fase 2) roda **léxico** por
-padrão (sem vetores). Para ativar o retrieval **semântico**, embeda o corpus uma
-vez contra um endpoint de embeddings local (ex.: Ollama):
+The OWASP corpus ([21-proposta-ia](21-proposta-ia.md), Phase 2) runs **lexical** by
+default (no vectors). To enable **semantic** retrieval, embed the corpus once
+against a local embeddings endpoint (e.g. Ollama):
 
 ```text
 quorum advise-index \
@@ -316,25 +324,25 @@ quorum advise-index \
   --advice-embed-model nomic-embed-text
 ```
 
-- Adiciona `embedding:` a cada chunk e grava o `embedModel` no arquivo. O
-  **digest de conteúdo é preservado** (embeddings são excluídos do hash), então o
-  **pin continua válido**.
-- A partir daí, `scan --advice --advice-provider local` escolhe o retriever
-  **semântico** automaticamente (o `scan` embeda a query com o **mesmo modelo**
-  registrado no corpus). Sem embeddings, permanece léxico e determinístico.
+- It adds `embedding:` to each chunk and records the `embedModel` in the file. The
+  **content digest is preserved** (embeddings are excluded from the hash), so the
+  **pin stays valid**.
+- From then on, `scan --advice --advice-provider local` picks the **semantic**
+  retriever automatically (the `scan` embeds the query with the **same model**
+  registered in the corpus). Without embeddings, it stays lexical and deterministic.
 
 ### 6.3 Exit codes
 
-- `0` em sucesso; `2` apenas em erro inesperado de runtime.
+- `0` on success; `2` only on an unexpected runtime error.
 
 ---
 
-## 7. Contrato dos formatos de saída
+## 7. Output-format contract
 
-Selecionados por `--format`/`-f`. Os três formatos de relatório serializam o **mesmo
-`orchestrator.Result`** (`internal/report/report.go` → `Write`). Diferem na forma e no
-consumidor-alvo. Há ainda um **formato auxiliar de telemetria** (Prometheus), emitido em
-paralelo por `--metrics` (§7.5).
+Selected by `--format`/`-f`. The three report formats serialize the **same
+`orchestrator.Result`** (`internal/report/report.go` → `Write`). They differ in shape and
+target consumer. There is also an **auxiliary telemetry format** (Prometheus), emitted in
+parallel by `--metrics` (§7.5).
 
 ```mermaid
 flowchart LR
@@ -345,30 +353,30 @@ flowchart LR
     RES -.->|--metrics| M[WriteMetrics<br/>Prometheus text-format]
 ```
 
-### 7.1 SARIF (primário) — `--format sarif`
+### 7.1 SARIF (primary) — `--format sarif`
 
-Fonte: [`internal/report/sarif.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/sarif.go).
+Source: [`internal/report/sarif.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/sarif.go).
 
 - `$schema`: `https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json`
 - `version`: `2.1.0`
-- Um único `run` com:
+- A single `run` with:
   - `tool.driver`: `name: "quorum"`, `informationUri: "https://github.com/quorum-sec/quorum"`,
-    `version` (= `report.Version`), e a lista `rules` (deduplicada por `ruleId`, ordenada por id).
-  - `results[]`: um por `MergedFinding`.
-  - `properties` do run: `target` (ref) e `scanners` (array de `{name, status, version}`).
+    `version` (= `report.Version`), and the `rules` list (deduplicated by `ruleId`, sorted by id).
+  - `results[]`: one per `MergedFinding`.
+  - run `properties`: `target` (ref) and `scanners` (array of `{name, status, version}`).
 
-**Contrato de cada `result`:**
+**Contract of each `result`:**
 
-| Campo | Origem | Observação |
+| Field | Origin | Note |
 | --- | --- | --- |
-| `ruleId` | `sarifRuleID(m)` | Para `VULN`: `VulnID` do 1º membro (CVE/GHSA). Para os demais tipos: `CanonicalControl` (AVD/CIS) ou, na falta, `RuleID` do scanner; _fallback_ final: `CorrelationKey`. |
-| `level` | `sarifLevel(severity)` | `CRITICAL`/`HIGH` ⇒ `error`; `MEDIUM` ⇒ `warning`; demais ⇒ `note`. |
+| `ruleId` | `sarifRuleID(m)` | For `VULN`: `VulnID` of the 1st member (CVE/GHSA). For the other types: `CanonicalControl` (AVD/CIS) or, failing that, the scanner's `RuleID`; final _fallback_: `CorrelationKey`. |
+| `level` | `sarifLevel(severity)` | `CRITICAL`/`HIGH` ⇒ `error`; `MEDIUM` ⇒ `warning`; others ⇒ `note`. |
 | `message.text` | `m.Title` | |
-| `locations[]` | membros com `Location.File` | Deduplicadas por arquivo; `region.startLine/endLine` quando `StartLine > 0`. |
-| `partialFingerprints` | `{ "quorum/v1": m.Fingerprint }` | **Chave de correlação estável** entre execuções (= `sha256(correlationKey)`). É o que evita duplicação/_re-alert_ em GitHub Code Scanning. |
-| `properties` | objeto Quorum | `detectedBy` (lista de scanners), `detectionCount`, `confidence` (arredondado a 2 casas), `severity`, `correlationKey`, `unmapped`. |
+| `locations[]` | members with `Location.File` | Deduplicated by file; `region.startLine/endLine` when `StartLine > 0`. |
+| `partialFingerprints` | `{ "quorum/v1": m.Fingerprint }` | **Stable correlation key** across runs (= `sha256(correlationKey)`). This is what avoids duplication/_re-alert_ in GitHub Code Scanning. |
+| `properties` | Quorum object | `detectedBy` (list of scanners), `detectionCount`, `confidence` (rounded to 2 places), `severity`, `correlationKey`, `unmapped`. |
 
-Exemplo (recortado):
+Example (excerpt):
 
 ```json
 {
@@ -380,7 +388,7 @@ Exemplo (recortado):
         "driver": {
           "name": "quorum",
           "informationUri": "https://github.com/quorum-sec/quorum",
-          "version": "0.7.4",
+          "version": "0.8.3",
           "rules": [
             { "id": "CVE-2023-1234", "name": "VULN",
               "shortDescription": { "text": "openssl: heap overflow" },
@@ -417,26 +425,26 @@ Exemplo (recortado):
 }
 ```
 
-> O `partialFingerprints["quorum/v1"]` é o **ponto de integração mais importante** com
-> plataformas que consomem SARIF (ex.: GitHub Advanced Security): garante deduplicação
-> determinística baseada no consenso, e não no scanner individual.
+> The `partialFingerprints["quorum/v1"]` is the **most important integration point** with
+> platforms that consume SARIF (e.g. GitHub Advanced Security): it guarantees deterministic
+> deduplication based on consensus, not on the individual scanner.
 
-> **Redação de segredos:** findings de `SECRET` têm o trecho correspondente (o `Match` do
-> trivy) redigido no adapter (`redactSecretText`) — apenas os 4 primeiros caracteres de cada
-> token longo sobrevivem, seguidos de `…REDACTED…`. O relatório carrega o **contexto** do
-> segredo sem vazar o **valor**.
+> **Secret redaction:** `SECRET` findings have the matching snippet (trivy's `Match`) redacted
+> in the adapter (`redactSecretText`) — only the first 4 characters of each long token survive,
+> followed by `…REDACTED…`. The report carries the **context** of the secret without leaking its
+> **value**.
 
 ### 7.2 JSON — `--format json`
 
-Fonte: [`internal/report/json.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/json.go). _Encoder_ com indentação de
-2 espaços e `SetEscapeHTML(false)`.
+Source: [`internal/report/json.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/json.go). _Encoder_ with 2-space indentation
+and `SetEscapeHTML(false)`.
 
-Forma estável (`jsonReport`):
+Stable shape (`jsonReport`):
 
 ```jsonc
 {
   "tool": "quorum",
-  "version": "0.7.4",
+  "version": "0.8.3",
   "target": { "type": "image", "ref": "alpine:3.19" },
   "scanners": [ /* []orchestrator.ScannerRun */ ],
   "summary": {
@@ -449,10 +457,10 @@ Forma estável (`jsonReport`):
 }
 ```
 
-#### 7.2.1 JSON Schema (Draft 2020-12) — substituto do OpenAPI
+#### 7.2.1 JSON Schema (Draft 2020-12) — OpenAPI substitute
 
-Este é o contrato formal do output JSON. Reflete `jsonReport`, `ScannerRun` e `MergedFinding`
-(com `members` = `Finding`). Campos com tag `omitempty` no Go são opcionais aqui.
+This is the formal contract of the JSON output. It reflects `jsonReport`, `ScannerRun` and
+`MergedFinding` (with `members` = `Finding`). Fields with the `omitempty` Go tag are optional here.
 
 ```json
 {
@@ -464,7 +472,7 @@ Este é o contrato formal do output JSON. Reflete `jsonReport`, `ScannerRun` e `
   "additionalProperties": false,
   "properties": {
     "tool":    { "const": "quorum" },
-    "version": { "type": "string", "description": "versão do binário/relatório" },
+    "version": { "type": "string", "description": "binary/report version" },
     "target": {
       "type": "object",
       "required": ["type", "ref"],
@@ -489,7 +497,7 @@ Este é o contrato formal do output JSON. Reflete `jsonReport`, `ScannerRun` e `
           "additionalProperties": { "type": "integer", "minimum": 0 }
         },
         "multiDetected": { "type": "integer", "minimum": 0,
-          "description": "findings com detectionCount > 1" }
+          "description": "findings with detectionCount > 1" }
       },
       "additionalProperties": false
     },
@@ -577,13 +585,13 @@ Este é o contrato formal do output JSON. Reflete `jsonReport`, `ScannerRun` e `
           "additionalProperties": false
         },
         "severity":       { "$ref": "#/$defs/severity" },
-        "cvss":           { "type": "number", "description": "0 = ausente" },
+        "cvss":           { "type": "number", "description": "0 = absent" },
         "correlationKey": { "type": "string" },
         "fingerprint":    { "type": "string" },
         "title":          { "type": "string" },
         "description":    { "type": "string" },
         "confirmed":      { "type": "boolean",
-          "description": "confirmado por fonte autoritativa (NVD/OSV)" }
+          "description": "confirmed by an authoritative source (NVD/OSV)" }
       },
       "additionalProperties": false
     }
@@ -591,23 +599,23 @@ Este é o contrato formal do output JSON. Reflete `jsonReport`, `ScannerRun` e `
 }
 ```
 
-> **Observação de fidelidade:** o campo `Raw` de `Finding` tem tag `json:"-"` e **nunca é
-> serializado**. Por isso não aparece no schema acima. Da mesma forma, `Result.Findings`
-> (raw canônicos) tem tag `json:"-"` no nível do `Result`, mas o reporter JSON publica os
-> findings **mergeados** via `MergedFinding.Members`, então os `Finding` aparecem aninhados.
-> `ScannerRun` usa `MarshalJSON` customizado que emite `durationMs` em **milissegundos**
-> (coerente com `summary.durationMs`).
+> **Fidelity note:** the `Raw` field of `Finding` has the `json:"-"` tag and is **never
+> serialized**. That is why it does not appear in the schema above. Likewise, `Result.Findings`
+> (raw canonical) has the `json:"-"` tag at the `Result` level, but the JSON reporter publishes the
+> **merged** findings via `MergedFinding.Members`, so the `Finding` objects appear nested.
+> `ScannerRun` uses a custom `MarshalJSON` that emits `durationMs` in **milliseconds**
+> (consistent with `summary.durationMs`).
 
 ### 7.3 XML — `--format xml`
 
-Fonte: [`internal/report/xml.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/xml.go). Espelha a estrutura JSON para
-pipelines _legacy_/JUnit-like. Cabeçalho `xml.Header`, indentação de 2 espaços.
+Source: [`internal/report/xml.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/xml.go). Mirrors the JSON structure for
+_legacy_/JUnit-like pipelines. `xml.Header` header, 2-space indentation.
 
-Forma (`quorumReport`):
+Shape (`quorumReport`):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-<quorumReport tool="quorum" version="0.7.4">
+<quorumReport tool="quorum" version="0.8.3">
   <target type="image">alpine:3.19</target>
   <scanners>
     <scanner name="trivy" status="ran" version="0.50.0" findings="9"></scanner>
@@ -630,48 +638,48 @@ Forma (`quorumReport`):
 </quorumReport>
 ```
 
-Atributos/elementos relevantes: `unmapped` só aparece quando `true` (`omitempty`); `error`
-no `<scanner>` só quando presente; locations deduplicadas por arquivo.
+Relevant attributes/elements: `unmapped` only appears when `true` (`omitempty`); `error`
+on `<scanner>` only when present; locations deduplicated by file.
 
-### 7.4 Comparativo dos formatos de relatório
+### 7.4 Report-format comparison
 
-| Característica | SARIF | JSON | XML |
+| Characteristic | SARIF | JSON | XML |
 | --- | --- | --- | --- |
-| Default | **Sim** | Não | Não |
-| Consumidor-alvo | GitHub Code Scanning, IDEs, dashboards SARIF | automação/scripts, _diff_ programático | pipelines legacy/JUnit-like |
-| Fingerprint estável | `partialFingerprints["quorum/v1"]` | `findings[].fingerprint` | atributo `fingerprint` |
-| Summary agregado | via `properties` + rules | bloco `summary` dedicado | atributos no `<scanner>` |
-| Status por scanner | `run.properties.scanners` | `scanners[]` completo | `<scanners>` |
-| Membros brutos (`Finding`) | não (só consenso) | sim (`members[]`) | parcial (locations/detectedBy) |
+| Default | **Yes** | No | No |
+| Target consumer | GitHub Code Scanning, IDEs, SARIF dashboards | automation/scripts, programmatic _diff_ | legacy/JUnit-like pipelines |
+| Stable fingerprint | `partialFingerprints["quorum/v1"]` | `findings[].fingerprint` | `fingerprint` attribute |
+| Aggregated summary | via `properties` + rules | dedicated `summary` block | attributes on `<scanner>` |
+| Per-scanner status | `run.properties.scanners` | full `scanners[]` | `<scanners>` |
+| Raw members (`Finding`) | no (consensus only) | yes (`members[]`) | partial (locations/detectedBy) |
 
-### 7.5 Prometheus (telemetria) — `--metrics <arquivo>`
+### 7.5 Prometheus (telemetry) — `--metrics <file>`
 
-Fonte: [`internal/report/metrics.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/metrics.go) (`WriteMetrics`). **Não** é selecionado por
-`--format`: é emitido **em paralelo** ao relatório, apenas quando `--metrics` aponta um
-arquivo. Formato _text-format_ do Prometheus, próprio para um **textfile collector do
-node_exporter** ou um **Pushgateway** — telemetria exportável para uma CLI que não tem
-processo de longa duração a ser _scrapeado_. Arquivo escrito com modo `0644`.
+Source: [`internal/report/metrics.go`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/internal/report/metrics.go) (`WriteMetrics`). It is **not** selected by
+`--format`: it is emitted **in parallel** with the report, only when `--metrics` points at a
+file. Prometheus _text-format_, meant for a **node_exporter textfile collector** or a
+**Pushgateway** — exportable telemetry for a CLI that has no long-lived process to be
+_scraped_. File written with mode `0644`.
 
-Séries emitidas (todas `gauge`):
+Emitted series (all `gauge`):
 
-| Métrica | Labels | Significado |
+| Metric | Labels | Meaning |
 | --- | --- | --- |
-| `quorum_scan_duration_seconds` | — | tempo total de _wall-clock_ do scan (s). |
-| `quorum_scanner_up` | `scanner`, `status` | `1` se o scanner rodou; `0` para skipped/unavailable/error/timeout. |
-| `quorum_scanner_findings` | `scanner` | findings brutos por scanner (pré-consenso). |
-| `quorum_scanner_duration_seconds` | `scanner` | duração por scanner (s). |
-| `quorum_findings_after_consensus` | — | findings restantes após o merge de consenso. |
-| `quorum_findings_total` | `severity` | findings de consenso por severidade (CRITICAL/HIGH/MEDIUM/LOW/INFO). |
-| `quorum_multi_detected` | — | findings corroborados por mais de um scanner. |
-| `quorum_advice_enriched` | `kind` | **(só com `--advice`)** findings enriquecidos por tipo: `remediation`, `references`, `recommendation`. |
-| `quorum_advice_provider` | `provider` | **(só com IA)** provedor de recomendação ativo (`local`/`remote`), valor `1`. |
-| `quorum_advice_fix` | `stage` | **(só com IA)** fixes por estágio do verify-the-fix: `proposed` vs `verified` (a razão é a taxa de sucesso). |
+| `quorum_scan_duration_seconds` | — | total _wall-clock_ time of the scan (s). |
+| `quorum_scanner_up` | `scanner`, `status` | `1` if the scanner ran; `0` for skipped/unavailable/error/timeout. |
+| `quorum_scanner_findings` | `scanner` | raw findings per scanner (pre-consensus). |
+| `quorum_scanner_duration_seconds` | `scanner` | per-scanner duration (s). |
+| `quorum_findings_after_consensus` | — | findings remaining after the consensus merge. |
+| `quorum_findings_total` | `severity` | consensus findings by severity (CRITICAL/HIGH/MEDIUM/LOW/INFO). |
+| `quorum_multi_detected` | — | findings corroborated by more than one scanner. |
+| `quorum_advice_enriched` | `kind` | **(only with `--advice`)** findings enriched by kind: `remediation`, `references`, `recommendation`. |
+| `quorum_advice_provider` | `provider` | **(only with AI)** active recommendation provider (`local`/`remote`), value `1`. |
+| `quorum_advice_fix` | `stage` | **(only with AI)** fixes by verify-the-fix stage: `proposed` vs `verified` (the ratio is the success rate). |
 
-> As séries `quorum_advice_*` só aparecem quando `--advice` está ligado; sem ela,
-> a saída de métricas é **inalterada**. `provider`/`fix` só surgem com um provedor
-> de IA (`local`/`remote`); com Fase 0/2 pura só há `quorum_advice_enriched`.
+> The `quorum_advice_*` series only appear when `--advice` is on; without it, the
+> metrics output is **unchanged**. `provider`/`fix` only surface with an AI provider
+> (`local`/`remote`); with pure Phase 0/2 there is only `quorum_advice_enriched`.
 
-Exemplo (recortado):
+Example (excerpt):
 
 ```text
 # HELP quorum_scan_duration_seconds Total scan wall-clock time in seconds.
@@ -689,70 +697,81 @@ quorum_multi_detected 6
 
 ---
 
-## 8. Interface da GitHub Action (`action.yml`) — substituto do "contrato de API"
+## 8. GitHub Action interface (`action.yml`) — the "API contract" substitute
 
-Fonte: [`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml). Tipo **composite**. Disponível a partir de v0.2.1+;
-_pin_ via tag móvel `v0` (avançada automaticamente a cada release semver por `tag-major.yml`).
-A Action embrulha a imagem `:full` (self-contained) e, por padrão, **verifica a assinatura
-cosign** antes de rodar.
+Source: [`action.yml`](https://github.com/Martinez1991/quorum-sec-scan/blob/main/action.yml). Type **composite**. Available from v0.2.1+;
+_pinned_ via the moving tag `v0` (auto-advanced on each semver release by `tag-major.yml`).
+The Action wraps the `:full` (self-contained) image and, by default, **verifies the cosign
+signature** before running.
 
 ```mermaid
 flowchart TD
     U[uses: Martinez1991/quorum-sec-scan@v0] --> V{verify == true?}
-    V -->|sim| C[cosign verify IMAGE<br/>OIDC issuer + identity regexp]
-    V -->|não| MNT
-    C --> MNT[monta -v WORKDIR:/work<br/>+ docker.sock se type=image]
-    MNT --> R[docker run --rm ... IMAGE scan ...<br/>+ envs QUORUM_*_ARGS]
+    V -->|yes| C[cosign verify IMAGE<br/>OIDC issuer + identity regexp]
+    V -->|no| MNT
+    C --> MNT[mounts -v WORKDIR:/work<br/>+ docker.sock if type=image<br/>+ host-gateway if advice-provider=local]
+    MNT --> R[docker run --rm ... IMAGE scan ...<br/>+ QUORUM_*_ARGS envs]
     R --> O1[output-file]
     R --> O2[exit-code]
-    R --> EX[exit code propagado ao step]
+    R --> EX[exit code propagated to the step]
 ```
 
 ### 8.1 Inputs
 
-| Input | Required | Default | Mapeia para |
+| Input | Required | Default | Maps to |
 | --- | --- | --- | --- |
-| `target` | não | `.` | arg `<target>` |
-| `type` | não | `""` | `--type` (se não vazio) |
-| `scanners` | não | `""` | `--scanners` (se não vazio) |
-| `format` | não | `sarif` | `--format` |
-| `output` | não | `quorum.sarif` | `--output` (relativo ao working dir) |
-| `fail-on` | não | `""` | `--fail-on` (se não vazio) |
-| `min-severity` | não | `""` | `--min-severity` (se não vazio) |
-| `baseline` | não | `""` | `--baseline` (se não vazio) |
-| `crosswalk` | não | `/opt/quorum/crosswalk` | `--crosswalk` |
-| `timeout` | não | `""` | `--timeout` (se não vazio) |
-| `offline` | não | `"false"` | `--offline` (quando `"true"`) |
-| `quiet` | não | `"false"` | `--quiet` (quando `"true"`) |
-| `image` | não | `ghcr.io/martinez1991/quorum-sec-scan:full` | imagem a rodar (recomenda-se _pin_ por `@sha256:...` em produção) |
-| `verify` | não | `"true"` | habilita `cosign verify` antes do run |
-| `working-directory` | não | `${{ github.workspace }}` | montado como `/work` no contêiner |
-| `docker-socket` | não | `""` | Monta `/var/run/docker.sock` no contêiner. **Auto-montado para `type: image`** (o scanner precisa do daemon do runner para ver uma imagem local recém-buildada). `"true"` força para outros tipos; `"off"` desabilita mesmo em scan de imagem. |
-| `trivy-args` | não | `""` | env `QUORUM_TRIVY_ARGS` |
-| `grype-args` | não | `""` | env `QUORUM_GRYPE_ARGS` |
-| `checkov-args` | não | `""` | env `QUORUM_CHECKOV_ARGS` (ex.: `--bc-api-key <key>` destrava políticas Prisma/Bridgecrew) |
-| `kics-args` | não | `""` | env `QUORUM_KICS_ARGS` |
-| `dockle-args` | não | `""` | env `QUORUM_DOCKLE_ARGS` |
-| `kubescape-args` | não | `""` | env `QUORUM_KUBESCAPE_ARGS` |
+| `target` | no | `.` | arg `<target>` |
+| `type` | no | `""` | `--type` (if non-empty) |
+| `scanners` | no | `""` | `--scanners` (if non-empty) |
+| `format` | no | `sarif` | `--format` |
+| `output` | no | `quorum.sarif` | `--output` (relative to the working dir) |
+| `fail-on` | no | `""` | `--fail-on` (if non-empty) |
+| `min-severity` | no | `""` | `--min-severity` (if non-empty) |
+| `baseline` | no | `""` | `--baseline` (if non-empty) |
+| `crosswalk` | no | `/opt/quorum/crosswalk` | `--crosswalk` |
+| `timeout` | no | `""` | `--timeout` (if non-empty) |
+| `offline` | no | `"false"` | `--offline` (when `"true"`) |
+| `quiet` | no | `"false"` | `--quiet` (when `"true"`) |
+| `image` | no | `ghcr.io/martinez1991/quorum-sec-scan:full` | image to run (pinning by `@sha256:...` is recommended in production) |
+| `verify` | no | `"true"` | enables `cosign verify` before the run |
+| `working-directory` | no | `${{ github.workspace }}` | mounted as `/work` in the container |
+| `docker-socket` | no | `""` | Mounts `/var/run/docker.sock` in the container. **Auto-mounted for `type: image`** (the scanner needs the runner's daemon to see a freshly-built local image). `"true"` forces it for other types; `"off"` disables it even in an image scan. |
+| `advice` | no | `"false"` | `--advice` (when `"true"`) — attaches the advisory layer (Phase 0 templates + Phase 2 lexical RAG). |
+| `advice-provider` | no | `none` | `--advice-provider` (`none\|local\|remote`). For `local`, the Action **auto-adds the `host-gateway` mapping** so the container can reach a model on the runner host. |
+| `advice-endpoint` | no | `http://host.docker.internal:11434/v1` | `--advice-endpoint` (OpenAI-compatible base URL; the default points at the runner host via `host.docker.internal`). |
+| `advice-model` | no | `""` | `--advice-model` (if non-empty) |
+| `advice-embed-model` | no | `""` | `--advice-embed-model` (if non-empty) — semantic OWASP retrieval, only when the corpus ships vectors. |
+| `advice-max` | no | `""` | `--advice-max` (if non-empty) |
+| `advice-cache` | no | `""` | `--advice-cache` (relative to the working dir; persist with `actions/cache` for reproducibility). |
+| `advice-allow-egress` | no | `"false"` | `--advice-allow-egress` (when `"true"`) — required for `advice-provider=remote`. |
+| `advice-api-key` | no | `""` | forwarded as env `QUORUM_ADVICE_API_KEY` for `advice-provider=remote`; never logged, blocked under offline. |
+| `fix` | no | `""` | `--fix` (`off\|suggest`) — requires `advice-provider=local` (remote refuses `--fix`). |
+| `trivy-args` | no | `""` | env `QUORUM_TRIVY_ARGS` |
+| `grype-args` | no | `""` | env `QUORUM_GRYPE_ARGS` |
+| `checkov-args` | no | `""` | env `QUORUM_CHECKOV_ARGS` (e.g. `--bc-api-key <key>` unlocks Prisma/Bridgecrew policies) |
+| `kics-args` | no | `""` | env `QUORUM_KICS_ARGS` |
+| `dockle-args` | no | `""` | env `QUORUM_DOCKLE_ARGS` |
+| `kubescape-args` | no | `""` | env `QUORUM_KUBESCAPE_ARGS` |
 
-> Os seis inputs `*-args` são as passthrough-envs **expostas explicitamente** pela Action. No
-> nível CLI/Docker, o mecanismo `QUORUM_<SCANNER>_ARGS` funciona para qualquer scanner (§4.3);
-> para os demais, injete a env diretamente via `docker run -e`.
+> The advisory inputs are **presentation-only** and never touch gating: without `advice: true`
+> the output is byte-identical. The six `*-args` inputs are the passthrough-envs **explicitly
+> exposed** by the Action. At the CLI/Docker level, the `QUORUM_<SCANNER>_ARGS` mechanism works
+> for any scanner (§4.3); for the others, inject the env directly via `docker run -e`.
 
 ### 8.2 Outputs
 
-| Output | Descrição | Origem |
+| Output | Description | Origin |
 | --- | --- | --- |
-| `output-file` | Caminho absoluto do relatório escrito (`${WORKDIR}/${OUTPUT}`); vazio se saída foi stdout. | `steps.run.outputs.output-file` |
-| `exit-code` | Exit code do Quorum: `0` ok, `1` gate, `2` erro. | `steps.run.outputs.exit-code` |
+| `output-file` | Absolute path of the written report (`${WORKDIR}/${OUTPUT}`); empty if output went to stdout. | `steps.run.outputs.output-file` |
+| `exit-code` | Quorum exit code: `0` ok, `1` gate, `2` error. | `steps.run.outputs.exit-code` |
 
-> O step propaga o exit code do `docker run` (`exit "${code}"`), então o gating de `--fail-on`
-> reprova o job naturalmente. Para capturar o relatório sem reprovar o job, combine com
-> `continue-on-error` e leia o output `exit-code`.
+> The step propagates the exit code of `docker run` (`exit "${code}"`), so the `--fail-on`
+> gating fails the job naturally. To capture the report without failing the job, combine with
+> `continue-on-error` and read the `exit-code` output.
 
-### 8.3 Verificação de assinatura (cosign)
+### 8.3 Signature verification (cosign)
 
-Quando `verify: true`, o step instala o cosign (se ausente) e executa:
+When `verify: true`, the step installs cosign (if absent) and runs:
 
 ```bash
 cosign verify "${IMAGE}" \
@@ -761,31 +780,33 @@ cosign verify "${IMAGE}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-Isto valida a **assinatura keyless OIDC** emitida pelo workflow de release. Complementam a
-cadeia de suprimento no momento do release: atestação **SLSA build-provenance** e **SBOM SPDX
-atestada** (via `actions/attest-sbom`) para a imagem e por-binário, além do `sbom: true` do
-BuildKit. Ver [10-infraestrutura.md](10-infraestrutura.md).
+This validates the **keyless OIDC signature** issued by the release workflow. The supply
+chain is complemented at release time by a **SLSA build-provenance** attestation and an
+**attested SPDX SBOM** (via `actions/attest-sbom`) for the image and per-binary, plus
+BuildKit's `sbom: true`. The **knowledge pack + crosswalk** also get their own **SLSA
+build-provenance attestation** each release (the `knowledge` job in `release.yml`); verify it
+with `gh attestation verify knowledge/owasp/corpus.yaml`. See [10-infraestrutura.md](10-infraestrutura.md).
 
-### 8.4 Montagem do Docker socket (evitar falso-zero)
+### 8.4 Docker socket mounting (avoiding false-zero)
 
-Para `type: image`, um scan de uma imagem **buildada localmente** no runner é invisível de
-dentro do contêiner sem acesso ao daemon Docker do host. A Action, por padrão, **auto-monta**
-`/var/run/docker.sock` nesse caso, evitando o perigoso `"0 findings"` silencioso. Um scan de
-imagem de _registry_ simplesmente ignora o socket. Comportamento:
+For `type: image`, a scan of an image **built locally** on the runner is invisible from
+inside the container without access to the host's Docker daemon. The Action, by default,
+**auto-mounts** `/var/run/docker.sock` in that case, avoiding the dangerous silent
+`"0 findings"`. A scan of a _registry_ image simply ignores the socket. Behavior:
 
-- `docker-socket: ""` (default): monta para `type: image`, não monta para os demais.
-- `docker-socket: "true"`: força a montagem para qualquer tipo.
-- `docker-socket: "off"`: desabilita mesmo em scan de imagem.
-- Se o socket não existir no runner, a Action emite um _warning_ explicando o risco.
+- `docker-socket: ""` (default): mounts for `type: image`, does not mount for the others.
+- `docker-socket: "true"`: forces the mount for any type.
+- `docker-socket: "off"`: disables it even in an image scan.
+- If the socket does not exist on the runner, the Action emits a _warning_ explaining the risk.
 
-### 8.5 Exemplo de uso
+### 8.5 Usage example
 
 ```yaml
 name: security
 on: [pull_request]
 permissions:
   contents: read
-  security-events: write   # para upload-sarif
+  security-events: write   # for upload-sarif
 jobs:
   quorum:
     runs-on: ubuntu-latest
@@ -798,8 +819,9 @@ jobs:
           type: repo
           fail-on: high
           output: quorum.sarif
+          advice: "true"          # deterministic remediation + OWASP refs (presentation-only)
           checkov-args: "--bc-api-key ${{ secrets.PRISMA_KEY }} --repo-id org/repo"
-        continue-on-error: true   # capturar SARIF mesmo se o gate reprovar
+        continue-on-error: true   # capture SARIF even if the gate fails
       - name: Upload SARIF
         if: always()
         uses: github/codeql-action/upload-sarif@v3
@@ -810,41 +832,41 @@ jobs:
         run: exit 1
 ```
 
-### 8.6 Checklist de adoção em CI
+### 8.6 CI adoption checklist
 
-- [ ] _Pin_ da Action por tag (`@v0`) ou commit SHA.
-- [ ] Em produção, _pin_ da imagem por digest (`image: ...@sha256:...`).
-- [ ] `verify: true` (default) habilitado.
-- [ ] `permissions: security-events: write` se for fazer upload de SARIF.
-- [ ] `fail-on` definido conforme a política de gate do time.
-- [ ] `offline: true` em runners _air-gapped_.
-- [ ] `docker-socket` deixado no default (auto) para scan de imagem local; `"off"` se a
-      imagem vier só de _registry_ e o socket não deva ser exposto.
-- [ ] Segredos de plataforma passados via `*-args` a partir de `secrets.*` (nunca hardcoded).
-- [ ] Captura do `output-file` para artefato/integração downstream.
+- [ ] _Pin_ the Action by tag (`@v0`) or commit SHA.
+- [ ] In production, _pin_ the image by digest (`image: ...@sha256:...`).
+- [ ] `verify: true` (default) enabled.
+- [ ] `permissions: security-events: write` if you will upload SARIF.
+- [ ] `fail-on` set according to the team's gate policy.
+- [ ] `offline: true` on _air-gapped_ runners (also blocks `advice-provider=remote`).
+- [ ] `docker-socket` left at the default (auto) for local image scans; `"off"` if the
+      image comes only from a _registry_ and the socket must not be exposed.
+- [ ] Platform secrets passed via `*-args` (and `advice-api-key`) from `secrets.*` (never hardcoded).
+- [ ] Capture of `output-file` for downstream artifact/integration.
 
 ---
 
-## 9. Versionamento e estabilidade dos contratos
+## 9. Contract versioning and stability
 
-| Contrato | Como é versionado | Estabilidade |
+| Contract | How it is versioned | Stability |
 | --- | --- | --- |
-| Versão do produto | **SemVer** por release (tags `v[0-9]+.[0-9]+.[0-9]+`). Estampada em `version` (build via ldflags). | v0.x — pré-1.0; mudanças incompatíveis podem ocorrer em _minor_, anunciadas no release. |
-| Schema do output (todos os formatos) | Namespace **`quorum/v1`** — visível como `partialFingerprints["quorum/v1"]` no SARIF e como `$id .../quorum-report-v1.json` no JSON Schema. | A forma `v1` é o contrato estável de _findings_; uma quebra incompatível introduziria `quorum/v2`. |
-| CLI (flags/exit codes) | Acompanha a SemVer do produto. Exit codes `0/1/2` são contrato de longo prazo. | Estável; novas flags são aditivas (ex.: `--metrics`, `--log-format` na linha v0.3+). |
-| Passthrough / caps (env) | `QUORUM_<SCANNER>_ARGS`, `QUORUM_MAX_OUTPUT_BYTES`, `QUORUM_MAX_TARGET_BYTES`. | Aditivo; nomes estáveis. Valores são controle de operador. |
-| Métricas Prometheus | Nomes de séries `quorum_*`. | Aditivo; nomes tratados como contrato de telemetria. |
-| Action (inputs/outputs) | Tag móvel `v0` para _pin_ (avançada por `tag-major.yml`); inputs aditivos. | Estável dentro de `v0`. |
-| Versão do scanner | Reportada por scanner em `scanners[].version`; o **probe** distingue indisponibilidade. | Informacional. |
+| Product version | **SemVer** per release (`v[0-9]+.[0-9]+.[0-9]+` tags). Stamped in `version` (build via ldflags). | v0.x — pre-1.0; incompatible changes may occur in a _minor_, announced in the release. |
+| Output schema (all formats) | **`quorum/v1`** namespace — visible as `partialFingerprints["quorum/v1"]` in SARIF and as `$id .../quorum-report-v1.json` in the JSON Schema. | The `v1` shape is the stable _findings_ contract; an incompatible break would introduce `quorum/v2`. |
+| CLI (flags/exit codes) | Follows the product SemVer. Exit codes `0/1/2` are a long-term contract. | Stable; new flags are additive (e.g. `--metrics`, `--log-format`, the `--advice*`/`--fix` family). |
+| Passthrough / caps (env) | `QUORUM_<SCANNER>_ARGS`, `QUORUM_MAX_OUTPUT_BYTES`, `QUORUM_MAX_TARGET_BYTES`, `QUORUM_ADVICE_API_KEY`. | Additive; stable names. Values are operator controls. |
+| Prometheus metrics | `quorum_*` series names. | Additive; names treated as a telemetry contract. |
+| Action (inputs/outputs) | Moving tag `v0` for _pinning_ (advanced by `tag-major.yml`); additive inputs. | Stable within `v0`. |
+| Scanner version | Reported per scanner in `scanners[].version`; the **probe** distinguishes unavailability. | Informational. |
 
-> **Compatibilidade do fingerprint:** como `Fingerprint = sha256(correlationKey)` e o
-> `correlationKey` é determinístico por tipo, qualquer mudança na construção da chave **muda
-> os fingerprints** e, portanto, é tratada como quebra do contrato `quorum/v1`. Ver
-> [DESIGN.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) §6 (matriz de correlação).
+> **Fingerprint compatibility:** since `Fingerprint = sha256(correlationKey)` and the
+> `correlationKey` is deterministic per type, any change in the key's construction **changes the
+> fingerprints** and is therefore treated as a break of the `quorum/v1` contract. See
+> [DESIGN.md](https://github.com/Martinez1991/quorum-sec-scan/blob/main/DESIGN.md) §6 (correlation matrix).
 
 ---
 
-## 10. Rastreabilidade — flag → código → saída
+## 10. Traceability — flag → code → output
 
 ```mermaid
 flowchart LR
@@ -854,13 +876,15 @@ flowchart LR
     F3[--baseline] --> LB[filter.LoadBaseline]
     LB --> FA
     F4[--format] --> PF[report.ParseFormat] --> WR[report.Write]
-    F5[--output] --> EM[emit → stdout/arquivo 0600]
+    F5[--output] --> EM[emit → stdout/file 0600]
     F6[--scanners] --> SS[splitScanners] --> ORCH[orchestrator.Run]
     F7[--timeout] --> ORCH
     F8[--offline] --> AL[alias resolver / OSV]
     F9[--crosswalk] --> CW[crosswalk.Load + fallback]
     F10[--metrics] --> MW[writeMetricsFile 0644]
     F11[--log-format] --> LG[logf text|json]
+    F12[--advice / --advice-provider / --fix] --> ADV[enrich / rag / advisor]
+    ADV --> WR
     ENV[QUORUM_*_ARGS] --> ADP[adapter.extraArgs] --> ORCH
     ORCH --> MG[consensus.Merge] --> WR
     WR --> EM
@@ -869,34 +893,39 @@ flowchart LR
 
 ---
 
-## Premissas
+## Assumptions
 
-1. **Versão do produto (v0.7.4):** o default de `version` no código é `0.1.0` (fallback de
-   build); assumimos que o release v0.7.4 injeta `0.7.4` via `-ldflags`. Os exemplos usam
-   `"version": "0.7.4"` para refletir o release documentado, não o default do fonte.
-2. **Saída de `list-scanners`:** a lista de 12 scanners e seus tipos é **enumerada a partir do
-   código** (as `Capabilities()` de cada adapter em `internal/adapter/`), com o formato
-   `"%-12s %v"`. A ordenação é alfabética por nome (`sort.Strings`). Caso um adapter mude suas
-   capabilities, a linha correspondente muda junto.
-3. **JSON Schema:** redigido como representação fiel de `jsonReport`/`ScannerRun`/
-   `MergedFinding`/`Finding` (tags `json`), com `additionalProperties: false` por escolha
-   editorial de rigor; o produto **não publica** esse schema como arquivo no repo nesta versão
-   — é um artefato documental derivado do código.
-4. **`durationMs` no JSON:** na v0.7.4 é consistente. `ScannerRun.MarshalJSON` emite
-   `durationMs` em **milissegundos** (`s.Duration.Milliseconds()`), coerente com
-   `summary.durationMs`. Isto foi corrigido na linha v0.2.4 ([#18](https://github.com/Martinez1991/quorum-sec-scan/issues/18));
-   até a v0.2.3, `scanners[].durationMs` serializava em nanosegundos. ⚠️ Consumidores muito
-   antigos (pré-v0.2.4) que liam o valor em ns devem se ajustar — o contrato atual é ms.
-5. **Variáveis de ambiente:** diferente da premissa da v0.2.3, a CLI **lê env própria** na
-   v0.7.4 — `QUORUM_<SCANNER>_ARGS` (passthrough), `QUORUM_MAX_OUTPUT_BYTES` e
-   `QUORUM_MAX_TARGET_BYTES` (caps de DoS). Não há, porém, binding env→flag para as flags de
-   `scan` (as flags só são setadas por linha de comando ou pelo shell da Action). O uso de
-   `os.UserCacheDir` (indireto, via `HOME`) permanece.
-6. **Passthrough para todos os scanners:** `extraArgs` deriva o nome da env de
-   `QUORUM_<NAME em MAIÚSCULAS>_ARGS`. Para adapters cujo nome não forma um identificador de
-   env válido (ex.: `kube-score` → hífen), a env deve ser injetada de forma equivalente pelo
-   ambiente/host; a **Action expõe apenas 6** inputs `*-args`. Não enumeramos aqui a env de
-   cada um dos 12 scanners — o mecanismo é uniforme.
-7. **Cross-links:** os arquivos `07-persistencia-e-artefatos.md`, `09-backend.md` e
-   `10-infraestrutura.md` são referenciados por convenção de numeração; podem ainda não existir
-   no momento desta escrita.
+1. **Product version (v0.8.3):** the default of `version` in the code is `0.1.0` (build
+   fallback); we assume the v0.8.3 release injects `0.8.3` via `-ldflags`. The examples use
+   `"version": "0.8.3"` to reflect the documented release, not the source default.
+2. **`list-scanners` output:** the list of 12 scanners and their types is **enumerated from the
+   code** (the `Capabilities()` of each adapter in `internal/adapter/`), with the format
+   `"%-12s %v"`. Ordering is alphabetical by name (`sort.Strings`). If an adapter changes its
+   capabilities, the corresponding line changes with it.
+3. **JSON Schema:** written as a faithful representation of `jsonReport`/`ScannerRun`/
+   `MergedFinding`/`Finding` (`json` tags), with `additionalProperties: false` as an editorial
+   choice of rigor; the product **does not publish** this schema as a file in the repo in this
+   version — it is a documentation artifact derived from the code.
+4. **`durationMs` in JSON:** in v0.8.3 it is consistent. `ScannerRun.MarshalJSON` emits
+   `durationMs` in **milliseconds** (`s.Duration.Milliseconds()`), consistent with
+   `summary.durationMs`. This was fixed on the v0.2.4 line ([#18](https://github.com/Martinez1991/quorum-sec-scan/issues/18));
+   until v0.2.3, `scanners[].durationMs` serialized in nanoseconds. ⚠️ Very old consumers
+   (pre-v0.2.4) that read the value in ns must adjust — the current contract is ms.
+5. **Environment variables:** unlike the v0.2.3 assumption, the CLI **reads its own env** in
+   v0.8.3 — `QUORUM_<SCANNER>_ARGS` (passthrough), `QUORUM_MAX_OUTPUT_BYTES`,
+   `QUORUM_MAX_TARGET_BYTES` (DoS caps) and `QUORUM_ADVICE_API_KEY` (remote provider key,
+   forwarded by the Action). There is, however, no env→flag binding for the `scan` flags (the
+   flags are only set on the command line or by the Action's shell). The use of
+   `os.UserCacheDir` (indirect, via `HOME`) remains.
+6. **Passthrough for all scanners:** `extraArgs` derives the env name from
+   `QUORUM_<NAME in UPPERCASE>_ARGS`. For adapters whose name does not form a valid env
+   identifier (e.g. `kube-score` → hyphen), the env must be injected equivalently by the
+   environment/host; the **Action exposes only 6** `*-args` inputs. We do not enumerate here the
+   env of each of the 12 scanners — the mechanism is uniform.
+7. **Advisory layer is opt-in and presentation-only:** all `--advice*`/`--fix` flags and their
+   Action inputs default to off; without them the output (and the metrics) are byte-identical to
+   the deterministic core, which has **no AI**. See [21-proposta-ia](21-proposta-ia.md) and
+   [13-ia.md](13-ia.md).
+8. **Cross-links:** the files `07-persistencia-e-artefatos.md`, `09-backend.md` and
+   `10-infraestrutura.md` are referenced by numbering convention; they may not yet exist at the
+   time of this writing.
